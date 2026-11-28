@@ -7,7 +7,7 @@
     const nameKey = namespace + ':admin-display-name';
     const recordKey = namespace + ':admin-persistent-session-v1';
     const maxAge = 30 * 24 * 60 * 60 * 1000;
-    const empty = () => ({ version: 1, token: '', displayName: '', expiresAt: 0 });
+    const empty = (signedOut = false) => ({ version: 1, token: '', displayName: '', expiresAt: 0, signedOut });
     let active = empty(), invalidated = false, durable = !!persistent;
     const read = () => {
       if (!durable) return active;
@@ -42,7 +42,9 @@
       active = { version: 1, ...legacy, expiresAt: now() + maxAge };
       write(active);
     } else if (!durable && legacy.token) active = { version: 1, ...legacy, expiresAt: now() + maxAge };
-    else { active = empty(); write(active); }
+    // Existing empty records include logouts made before the marker was added.
+    // Preserve that intent through upgrades and repeated browser restarts.
+    else { active = empty(stored !== null && stored?.signedOut !== false); write(active); }
     mirror(active);
 
     function sync() {
@@ -51,7 +53,7 @@
       if ((latest?.token || '') !== active.token) {
         // A live tab must not silently change identity or republish its old
         // credential after another tab signs out/switches accounts.
-        invalidated = true; active = empty(); mirror(active);
+        invalidated = true; active = empty(true); mirror(active);
         onExternalChange();
         return;
       }
@@ -64,6 +66,7 @@
     return Object.freeze({
       recordKey,
       get persistent() { return durable; },
+      get isSignedOut() { sync(); return !active.token && active.signedOut === true; },
       sync,
       getItem(key) {
         if (key !== tokenKey && key !== nameKey) throw Error('ADMIN_SESSION_STORAGE_KEY_INVALID');
@@ -95,8 +98,8 @@
         }
         // Compare against this tab's identity: a late rejection for an old
         // session must never erase a newer login stored by another tab.
-        if (!invalidated && (latest?.token || '') === active.token) write(empty());
-        active = empty(); invalidated = false; mirror(active);
+        if (!invalidated && (latest?.token || '') === active.token) write(empty(true));
+        active = empty(true); invalidated = false; mirror(active);
       },
     });
   };

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-release-version="20261128-persistent-login-v1">
+<html lang="zh-Hant" data-release-version="20261128-explicit-signout-v1">
   <head>
     <meta charset="UTF-8" />
     <meta name="admin-release" content="20261106-auth-502-recovery-v1" />
@@ -14,7 +14,7 @@
     <link rel="preload" as="script" href="./admin-diagnostics.js?v=20261106-summary-cache-diagnostics-v1" />
     <link rel="preload" as="script" href="./admin-mutation-recovery.js?v=20261019-label-fields-v1" />
     <script src="./customer-config.js?v=20261027-settings-spacing-production-v2"></script>
-    <script src="./admin-session-storage.js?v=20261128-persistent-login-v1"></script>
+    <script src="./admin-session-storage.js?v=20261128-explicit-signout-v1"></script>
     <script src="./admin-direct-response.js?v=20261106-order-read-efficiency-v1"></script>
     <script src="./admin-diagnostics.js?v=20261106-summary-cache-diagnostics-v1"></script>
     <script src="./admin-mutation-recovery.js?v=20261019-label-fields-v1"></script>
@@ -9476,6 +9476,12 @@ body.preview-white-cards #order-page-section .card {
           return validateExistingAdminSession(existingSessionToken);
         }
 
+        if (window.AdminSessionStorage?.isSignedOut) {
+          adminAuthBlocksDataLoad = true;
+          setAdminAuthRetryButtonMode(false);
+          showAdminAuthOverlay("已登出此瀏覽器，請按「重新登入 LINE」繼續。", true, false, false, true);
+          return false;
+        }
         await startAdminAuth();
         return false;
       }
@@ -9486,9 +9492,13 @@ body.preview-white-cards #order-page-section .card {
         (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_DISPLAY_NAME_KEY);
         adminSessionVerificationRevision++;
         adminAuthBlocksDataLoad = true;
+        adminPendingAuthForceLogin = false;
+        sessionStorage.removeItem(ADMIN_LINE_STATE_KEY + ":forceLoginQueued");
+        clearAdminNetworkRecoveryPending();
         clearAdminAuthSession();
+        clearAdminAuthQuery();
         setAdminAuthRetryButtonMode(false);
-        showAdminAuthOverlay("已登出此瀏覽器，請重新登入 LINE。", true, false, false, true);
+        showAdminAuthOverlay("已登出此瀏覽器，請按「重新登入 LINE」繼續。", true, false, false, true);
       }
 
       // ADMIN_SETTINGS_CONTROLS_START
@@ -27097,7 +27107,7 @@ ${adminNote}
       void initializeAdminPage();
     </script>
     <script src="./blackcat-pdf-layout.js?v=20261102-short-label-phone-left-v1"></script>
-    <script src="./blackcat-shipping.js?v=20261128-persistent-login-v1"></script>
+    <script src="./blackcat-shipping.js?v=20261128-explicit-signout-v1"></script>
     <script src="./blackcat-pdf-timing.js?v=20261019-inline-start-v1"></script>
     <script type="module">
       import { mountOrderBadgeVisibility } from './admin-order-badge.js?v=20261030-visible-order-badge-v1';

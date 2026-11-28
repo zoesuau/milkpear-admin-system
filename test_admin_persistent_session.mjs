@@ -82,8 +82,44 @@ test('every frontend auth access uses durable storage and shipping uses the same
 });
 test('explicit browser sign-out clears saved login and cannot restore it in a fresh tab',()=>{
  const disk=storage(),a=tab(disk);a.store.setItem(tokenKey,'saved');a.store.setItem(nameKey,'Zoe');let message='';
- const c={window:{AdminSessionStorage:a.store},sessionStorage:a.temporary,ADMIN_LINE_SESSION_TOKEN_KEY:tokenKey,ADMIN_DISPLAY_NAME_KEY:nameKey,adminSessionVerificationRevision:0,adminAuthBlocksDataLoad:false,clearAdminAuthSession(){},setAdminAuthRetryButtonMode(){},showAdminAuthOverlay:m=>message=m};
+ const c={window:{AdminSessionStorage:a.store},sessionStorage:a.temporary,ADMIN_LINE_SESSION_TOKEN_KEY:tokenKey,ADMIN_DISPLAY_NAME_KEY:nameKey,adminSessionVerificationRevision:0,adminAuthBlocksDataLoad:false,ADMIN_LINE_STATE_KEY:'state',adminPendingAuthForceLogin:true,clearAdminNetworkRecoveryPending(){},clearAdminAuthQuery(){},clearAdminAuthSession(){},setAdminAuthRetryButtonMode(){},showAdminAuthOverlay:m=>message=m};
  const start=html.indexOf('      function signOutAdminBrowser()'),end=html.indexOf('      // ADMIN_SETTINGS_CONTROLS_START',start);
  vm.createContext(c);vm.runInContext(html.slice(start,end),c);c.signOutAdminBrowser();
  assert.equal(c.adminAuthBlocksDataLoad,true);assert.match(message,/已登出/);assert.equal(tab(disk).store.getItem(tokenKey),null);assert.equal(a.temporary.getItem(nameKey),null);
+});
+
+function startup(store) {
+ const navigation=[],messages=[];
+ const c={window:{AdminSessionStorage:store,location:{search:''}},sessionStorage:storage(),URLSearchParams,
+  ADMIN_LINE_SESSION_TOKEN_KEY:tokenKey,adminAuthBlocksDataLoad:false,isAdminForceLoginQueued:()=>false,
+  showAdminAuthOverlay:m=>messages.push(m),setAdminAuthRetryButtonMode(){},startAdminAuth:async()=>navigation.push('LINE')};
+ const start=html.indexOf('      async function initAdminAuth('),end=html.indexOf('      function signOutAdminBrowser()',start);
+ vm.createContext(c);vm.runInContext(html.slice(start,end),c);
+ return {c,navigation,messages};
+}
+test('explicit logout survives reopen and never automatically starts LINE login; new login restores 30 days',async()=>{
+ const disk=storage(),a=tab(disk);a.store.setItem(tokenKey,'session-A');a.store.removeItem(tokenKey);
+ for(let i=0;i<3;i++) {
+  const reopened=tab(disk),f=startup(reopened.store);
+  assert.equal(await f.c.initAdminAuth(),false);assert.deepEqual(f.navigation,[]);
+  assert.equal(f.c.adminAuthBlocksDataLoad,true);assert.match(f.messages.at(-1),/已登出/);
+ }
+ const signedIn=tab(disk);signedIn.store.setItem(tokenKey,'fresh-session');
+ const f=startup(tab(disk).store);assert.equal(await f.c.initAdminAuth({validateWithOrders:true}),true);
+ assert.deepEqual(f.navigation,[]);
+});
+test('old empty logout records require explicit login after upgrade, while first visit keeps normal entry',async()=>{
+ const disk=storage();disk.setItem(namespace+':admin-persistent-session-v1',JSON.stringify({version:1,token:'',displayName:'',expiresAt:0}));
+ const old=startup(tab(disk).store);await old.c.initAdminAuth();assert.deepEqual(old.navigation,[]);
+ const first=startup(tab(storage()).store);await first.c.initAdminAuth();assert.deepEqual(first.navigation,['LINE']);
+});
+test('logging out device A clears its tabs but leaves device B login and fixed expiry unchanged',async()=>{
+ const diskA=storage(),diskB=storage(),a=tab(diskA),b=tab(diskB);
+ a.store.setItem(tokenKey,'device-A');b.store.setItem(tokenKey,'device-B');b.store.setItem(nameKey,'Same admin');
+ const otherTab=tab(diskA),before=diskB.getItem(b.store.recordKey);
+ a.store.removeItem(tokenKey);otherTab.store.sync();
+ assert.equal(otherTab.store.getItem(tokenKey),null);assert.equal(tab(diskA).store.getItem(tokenKey),null);
+ assert.equal(diskB.getItem(b.store.recordKey),before);assert.equal(b.store.getItem(tokenKey),'device-B');
+ const reopened=tab(diskB,storage(),{now:at+29*day});assert.equal(reopened.store.getItem(tokenKey),'device-B');
+ const f=startup(reopened.store);assert.equal(await f.c.initAdminAuth({validateWithOrders:true}),true);assert.deepEqual(f.navigation,[]);
 });
