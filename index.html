@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-release-version="20261128-explicit-signout-v1">
+<html lang="zh-Hant" data-release-version="20261128-admin-create-durable-v2">
   <head>
     <meta charset="UTF-8" />
     <meta name="admin-release" content="20261106-auth-502-recovery-v1" />
@@ -8330,7 +8330,7 @@ body.preview-white-cards #order-page-section .card {
             : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
         adminCreateRequestContext = {
           fingerprint,
-          requestKey: createAdminRequestKey("adminCreateOrder", [nonce]),
+          requestKey: createAdminRequestKey("adminCreateV2", [nonce]),
         };
         return adminCreateRequestContext;
       }
@@ -26170,6 +26170,44 @@ ${adminNote}
         updateNewOrderAmountPreview();
       }
 
+      function restorePendingAdminCreateForm() {
+        const pending = loadPendingAdminCreateRequest();
+        if (!pending) return false;
+        const payload = pending.payload;
+        if (payload) {
+          document.getElementById("new-group-order").value = "";
+          const fields = {
+            "new-name": "recipientName", "new-phone": "recipientPhone",
+            "new-address": "recipientAddress", "new-sender-name": "buyerName",
+            "new-sender-phone": "buyerPhone", "new-note": "customerNote",
+            "new-admin-note": "adminNote", "new-payment-method": "paymentState",
+            "new-expected-shipping-date": "expectedShippingDate",
+            "new-delivery-time-slot": "deliveryTimeSlot",
+            "new-discount-amount": "discountAmount", "new-discount-reason": "discountReason",
+          };
+          for (const [id, key] of Object.entries(fields)) {
+            document.getElementById(id).value = String(payload[key] ?? "");
+          }
+          document.getElementById("admin-sync-customer-profile").checked = payload.syncCustomerProfile === true;
+          document.getElementById("new-oa-text-order-marker").checked = payload.showOaTextOrderMarker === true;
+          const hasManualCod = Object.prototype.hasOwnProperty.call(payload, "codCollectionAmount");
+          document.getElementById("new-cod-amount-mode").value = hasManualCod ? "manual" : "auto";
+          if (hasManualCod) document.getElementById("new-cod-amount").value = String(payload.codCollectionAmount);
+          restoreAdminCreateDraftItems(payload);
+          syncNewOrderGroupContext();
+        }
+        adminCreateOrderChecking = true;
+        const button = document.getElementById("new-order-submit");
+        const hasSession = !!(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+        button.formNoValidate = true;
+        button.disabled = !hasSession;
+        button.innerText = hasSession ? "重新確認訂單結果" : "請先重新登入";
+        const feedback = document.getElementById("new-order-feedback");
+        feedback.className = "admin-content-feedback is-error";
+        feedback.innerText = "上一筆訂單結果尚未確認，已保留原請求。請先重新確認；核對完成前請勿另建訂單或安排出貨。";
+        return true;
+      }
+
       let adminAddOrderOpening = false;
       async function openAddOrderModal(groupOrderId = "") {
         const modal = document.getElementById("addOrderModal");
@@ -26177,7 +26215,7 @@ ${adminNote}
         adminAddOrderOpening = true;
         const pendingGroup = loadPendingAdminGroupCreateRequest();
         const draft = groupOrderId ? null : readAdminCreateDraft();
-        const selectedGroupId = pendingGroup?.action === "adminCreateGroupOrderChild" ? pendingGroup.payload.groupOrderId : groupOrderId || draft?.fields?.["new-group-order"] || "";
+        const selectedGroupId = loadPendingAdminCreateRequest() ? "" : pendingGroup?.action === "adminCreateGroupOrderChild" ? pendingGroup.payload.groupOrderId : groupOrderId || draft?.fields?.["new-group-order"] || "";
         renderNewOrderGroupChoices(selectedGroupId);
         try {
           resetAdminCustomerLookup();
@@ -26192,6 +26230,7 @@ ${adminNote}
           if (modalBody) modalBody.scrollTop = 0;
           await Promise.all([refreshAdminCreateProducts(), refreshNewOrderGroups(selectedGroupId)]);
           restorePendingGroupChildForm();
+          restorePendingAdminCreateForm();
           syncNewOrderGroupContext();
           updateNewOrderAmountPreview();
         } finally { adminAddOrderOpening = false; }
@@ -26222,14 +26261,17 @@ ${adminNote}
           updateNewOrderAmountPreview();
         } finally {
           adminCreateProductsRefreshing = false;
-          if (modal.classList.contains("open")) button.disabled = false;
+          if (modal.classList.contains("open")) {
+            button.disabled = false;
+            restorePendingAdminCreateForm();
+          }
         }
       }
 
       function closeAddOrderModal() {
         if (adminCreateOrderSubmitting || adminGroupOrderSubmitting) return;
         const pendingGroup = loadPendingAdminGroupCreateRequest();
-        if (pendingGroup?.action === "adminCreateGroupOrderChild") persistAdminCreateDraft();
+        if (loadPendingAdminCreateRequest() || pendingGroup?.action === "adminCreateGroupOrderChild") persistAdminCreateDraft();
         else { try { sessionStorage.removeItem(ADMIN_CREATE_DRAFT_KEY); } catch {} }
         document.getElementById("addOrderModal").classList.remove("open");
         document.body.style.overflow = "";
@@ -26462,6 +26504,7 @@ ${adminNote}
         adminCreateOrderChecking = true;
         if (submitButton) {
           submitButton.disabled = true;
+          submitButton.formNoValidate = true;
           submitButton.innerText = "等待網路恢復";
         }
         const message =
@@ -26474,6 +26517,22 @@ ${adminNote}
           setAdminRefreshState(false, `⚠️ ${message}`);
         }
         return false;
+      }
+
+      function isConfirmedAdminCreateRejection(response, result) {
+        // A gateway/error/malformed success cannot prove that a write did not commit.
+        // Only the backend's known pre-write validation rejections may clear the key.
+        if (!response?.ok || result?.ok !== false || result?.action !== "adminCreateOrder") return false;
+        return [
+          "REQUEST_KEYS_INVALID", "ORDER_CREATE_VALUE_INVALID", "ORDER_CREATE_REQUIRED_FIELDS",
+          "PAYMENT_METHOD_NOT_ALLOWED", "PAYMENT_STATE_INVALID", "PAYMENT_METHOD_INVALID",
+          "DISCOUNT_AMOUNT_INVALID", "ITEMS_INVALID", "FINAL_AMOUNT_INVALID",
+          "COD_COLLECTION_AMOUNT_INVALID", "DELIVERY_TIME_SLOT_INVALID",
+          "EXPECTED_SHIPPING_DATE_REQUIRED", "EXPECTED_SHIPPING_DATE_INVALID",
+          "SHIPPING_REQUEST_CONFLICT", "SHIPPING_BATCHES_NOT_CONFIGURED",
+          "REQUESTED_SHIPPING_BATCH_UNAVAILABLE", "CUSTOMER_NOT_FOUND",
+          "PRODUCT_STOCK_INSUFFICIENT"
+        ].includes(String(result.errorCode || ""));
       }
 
       function getAdminCreateRecoveryFailureMessage(errorCode) {
@@ -26520,6 +26579,7 @@ ${adminNote}
         adminCreateOrderSubmitting = true;
         if (submitButton) {
           submitButton.disabled = true;
+          submitButton.formNoValidate = true;
           submitButton.innerText = "正在確認訂單結果…";
         }
         if (feedback) {
@@ -26595,9 +26655,26 @@ ${adminNote}
             if (lastStatus === "completed") {
               return finishAdminCreateOrder(result, feedback, submitButton, recoverySessionToken, options.measurement);
             }
+            if (lastStatus === "rolled_back" && result.protocol === 2) {
+              clearPendingAdminCreateRequest();
+              adminCreateRequestContext = null;
+              adminCreateOrderSubmitting = false;
+              adminCreateOrderChecking = false;
+              if (submitButton) { submitButton.disabled = false; submitButton.formNoValidate = false; submitButton.innerText = "建立訂單"; }
+              if (feedback) {
+                feedback.className = "admin-content-feedback is-error";
+                feedback.innerText = "原訂單未成立，庫存已確認回補。填寫內容已保留，請確認後再建立。";
+              }
+              return false;
+            }
             if (lastStatus === "indeterminate") break;
             if (lastStatus !== "not_found") {
               checkFailed = true;
+              break;
+            }
+            if (result.protocol !== 2 || result.safeToRetry !== true ||
+                !/^adminCreateV2\|[A-Za-z0-9_-]{16,100}$/.test(requestKey)) {
+              lastStatus = "indeterminate";
               break;
             }
             confirmedNotFoundCount += 1;
@@ -26632,7 +26709,7 @@ ${adminNote}
             if (feedback) {
               feedback.className = "admin-content-feedback";
               feedback.innerText =
-                "後端已連續確認原請求未到達，正使用同一個建單識別碼安全補送。";
+                "後端已確認可沿用原識別碼補送，正在重新確認這筆訂單。";
             }
             try {
               const resendResponse = await fetchWithTimeout(
@@ -26665,11 +26742,7 @@ ${adminNote}
               }
 
               const errorCode = String(resendResult?.errorCode || "");
-              const serverConfirmedFailure =
-                resendResponse.ok &&
-                resendResult?.ok === false &&
-                resendResult?.action === "adminCreateOrder" &&
-                Boolean(errorCode);
+              const serverConfirmedFailure = isConfirmedAdminCreateRejection(resendResponse, resendResult);
               if (errorCode === "ADMIN_SESSION_REQUIRED") {
                 sessionExpired = true;
                 (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
@@ -26692,6 +26765,7 @@ ${adminNote}
                   feedback.className = "admin-content-feedback is-error";
                   feedback.innerText =
                     getAdminCreateRecoveryFailureMessage(errorCode);
+                  if (submitButton) submitButton.formNoValidate = false;
                 }
                 return false;
               } else if (errorCode === "ADMIN_CREATE_REQUEST_KEY_CONFLICT") {
@@ -26716,7 +26790,7 @@ ${adminNote}
         }
         const unresolvedMessage =
           lastStatus === "indeterminate"
-            ? "訂單結果無法自動確認。請重新整理後以客戶電話搜尋，請勿重新建立。"
+            ? "這筆訂單與庫存結果仍需核對。請勿重新建立或安排出貨，請先確認原訂單與庫存紀錄。"
             : pendingPayload
               ? "連線或後端目前無法完成確認。原訂單已保留，系統不會產生新的建單識別碼；稍後再按「重新確認訂單結果」。"
               : "這是舊版留下的待查核訂單，沒有可安全補送的原始內容。請重新整理後以客戶電話搜尋，請勿直接重建。";
@@ -26948,8 +27022,8 @@ ${adminNote}
             document.getElementById("new-expected-shipping-date")?.value || "",
           deliveryTimeSlot:
             document.getElementById("new-delivery-time-slot")?.value || "4",
-          // Rolling-deployment compatibility: the backend still accepts the
-          // previous admin page while this release reaches all browsers.
+          // Existing shipping fields are preserved. New create requests require
+          // the durable receipt backend before this page is released.
           requestedShippingBatchId: "",
           discountAmount: Number(
             document.getElementById("new-discount-amount")?.value || 0,
@@ -27036,7 +27110,7 @@ ${adminNote}
             const createError = new Error(
               result?.errorCode || "ORDER_CREATE_FAILED",
             );
-            createError.serverConfirmed = true;
+            createError.serverConfirmed = isConfirmedAdminCreateRejection(response, result);
             createError.shortages = Array.isArray(result?.shortages)
               ? result.shortages
               : [];
@@ -27057,7 +27131,7 @@ ${adminNote}
           if (
             error?.name === "AbortError" ||
             error?.serverConfirmed !== true ||
-            error?.message === "ORDER_CREATE_INDETERMINATE"
+            ["ORDER_CREATE_INDETERMINATE", "ORDER_CREATE_BUSY", "ADMIN_CREATE_REQUEST_KEY_CONFLICT"].includes(error?.message)
           ) {
             adminCreateOrderSubmitting = false;
             adminCreateOrderChecking = true;
