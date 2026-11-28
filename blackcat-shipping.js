@@ -88,7 +88,7 @@
       return value;
     } catch (_) { throw new Error("BLACKCAT_STORAGE_UNAVAILABLE"); }
   }
-  function token() { return String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim(); }
+  function token() { return String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim(); }
   async function api(action, data) {
     const adminSessionToken = token();
     if (!adminSessionToken) throw new Error("ADMIN_SESSION_REQUIRED");

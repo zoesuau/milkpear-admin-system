@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-release-version="20261106-auth-502-recovery-v1">
+<html lang="zh-Hant" data-release-version="20261128-persistent-login-v1">
   <head>
     <meta charset="UTF-8" />
     <meta name="admin-release" content="20261106-auth-502-recovery-v1" />
@@ -14,6 +14,7 @@
     <link rel="preload" as="script" href="./admin-diagnostics.js?v=20261106-summary-cache-diagnostics-v1" />
     <link rel="preload" as="script" href="./admin-mutation-recovery.js?v=20261019-label-fields-v1" />
     <script src="./customer-config.js?v=20261027-settings-spacing-production-v2"></script>
+    <script src="./admin-session-storage.js?v=20261128-persistent-login-v1"></script>
     <script src="./admin-direct-response.js?v=20261106-order-read-efficiency-v1"></script>
     <script src="./admin-diagnostics.js?v=20261106-summary-cache-diagnostics-v1"></script>
     <script src="./admin-mutation-recovery.js?v=20261019-label-fields-v1"></script>
@@ -6111,6 +6112,7 @@ body.preview-white-cards #order-page-section .card {
         <button type="button" class="admin-settings-item" onclick="openAdminSettings('records')"><strong>系統處理紀錄</strong><span>查看登入、載入時間與操作紀錄</span></button>
         <div class="admin-settings-item admin-settings-push-item"><div id="adminSettingsPushEntry"><span id="adminSettingsPushLoading">手機通知載入中…</span></div><span>管理這台手機的新訂單提醒</span></div>
         <button type="button" class="admin-settings-item" onclick="openAdminSettings('banner')"><strong>前台廣告圖</strong><span>更新客戶下單頁的廣告圖片</span></button>
+        <button type="button" id="adminSignOutButton" class="admin-settings-item" onclick="signOutAdminBrowser()"><strong>登出此瀏覽器</strong><span>清除保存的登入，下次開啟時重新登入</span></button>
       </div>
     <section id="system-records-page-section" data-admin-settings-pane="records" aria-labelledby="adminSettingsTitle" hidden><div id="adminOperationRecords"><div class="order-records-content"><p id="adminStartupSummary" aria-live="polite" style="white-space:pre-line;overflow-wrap:anywhere">正在確認本次完整載入時間…</p>        <details id="adminCreateTiming" class="hidden">
           <summary>查看建單耗時</summary>
@@ -7408,6 +7410,30 @@ body.preview-white-cards #order-page-section .card {
       const ADMIN_LINE_CODE_VERIFIER_KEY = `${ADMIN_STORAGE_NAMESPACE}:admin-line-code-verifier`;
       const ADMIN_LINE_SESSION_TOKEN_KEY = `${ADMIN_STORAGE_NAMESPACE}:admin-session-token`;
       const ADMIN_DISPLAY_NAME_KEY = `${ADMIN_STORAGE_NAMESPACE}:admin-display-name`;
+      let adminPersistentSessionChangePending = false;
+      let adminPersistentStorage = null;
+      try { adminPersistentStorage = window.localStorage; } catch { /* Browser storage restrictions. */ }
+      window.AdminSessionStorage = window.createAdminSessionStorage({
+        namespace: ADMIN_STORAGE_NAMESPACE,
+        temporary: sessionStorage,
+        persistent: adminPersistentStorage,
+        onExternalChange: () => {
+          if (adminPersistentSessionChangePending) return;
+          adminPersistentSessionChangePending = true;
+          queueMicrotask(() => {
+            if (typeof persistAdminCreateDraft === "function") persistAdminCreateDraft();
+            adminAuthBlocksDataLoad = true;
+            adminSessionVerificationRevision++;
+            clearAdminAuthSession();
+            showAdminAuthOverlay("登入狀態已在其他分頁變更，請重新整理後台。", false, true, false, true);
+          });
+        },
+      });
+      window.addEventListener("storage", event => {
+        if (event.key === null || event.key === window.AdminSessionStorage.recordKey) {
+          window.AdminSessionStorage.sync();
+        }
+      });
       const ADMIN_AUTH_DIAGNOSTIC_QUEUE_KEY = `${ADMIN_STORAGE_NAMESPACE}:admin-auth-diagnostic-queue-v1`;
       const ADMIN_READ_BREADCRUMB_STORAGE_KEY = `${ADMIN_STORAGE_NAMESPACE}:admin-read-breadcrumbs-v1`;
       const ADMIN_ORDER_SNAPSHOT_SESSION_CACHE_KEY = `${ADMIN_STORAGE_NAMESPACE}:admin-order-snapshot-session-v1`;
@@ -7521,7 +7547,7 @@ body.preview-white-cards #order-page-section .card {
       let adminCurrentPage = 1;
       let adminCardViewMode = "full";
       let currentAdminName =
-        String(sessionStorage.getItem(ADMIN_DISPLAY_NAME_KEY) || "").trim() ||
+        String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_DISPLAY_NAME_KEY) || "").trim() ||
         "後台管理員";
       document.getElementById("shippingManifestTitle").textContent =
         `${ADMIN_BRAND_NAME}｜出貨總表`;
@@ -8365,7 +8391,7 @@ body.preview-white-cards #order-page-section .card {
           ...pending.payload,
           action: "adminCreateOrder",
           adminSessionToken: String(
-            sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+            (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
           ).trim(),
           requestKey: pending.requestKey,
         };
@@ -8556,7 +8582,7 @@ body.preview-white-cards #order-page-section .card {
           state: sessionStorage.getItem(ADMIN_LINE_STATE_KEY),
           nonce: sessionStorage.getItem(ADMIN_LINE_NONCE_KEY),
           verifier: sessionStorage.getItem(ADMIN_LINE_CODE_VERIFIER_KEY),
-          token: sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY),
+          token: (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY),
         };
       }
 
@@ -8564,7 +8590,7 @@ body.preview-white-cards #order-page-section .card {
         return !adminAuthNavigationPending && !isAdminForceLoginQueued() && owner.state === sessionStorage.getItem(ADMIN_LINE_STATE_KEY) &&
           owner.nonce === sessionStorage.getItem(ADMIN_LINE_NONCE_KEY) &&
           owner.verifier === sessionStorage.getItem(ADMIN_LINE_CODE_VERIFIER_KEY) &&
-          owner.token === sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+          owner.token === (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
       }
 
       function rejectAdminAuthCallback(errorCode, returnedState) {
@@ -8682,7 +8708,7 @@ body.preview-white-cards #order-page-section .card {
       }
 
       function markAdminSessionVerified(token) {
-        if (token && sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== token) return;
+        if (token && (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== token) return;
         window.AdminDiagnostics?.markFlow?.(window.adminStartupFlow, "auth_complete");
         adminSessionVerifiedAt = Date.now();
         adminSessionVerificationRevision++;
@@ -8693,7 +8719,7 @@ body.preview-white-cards #order-page-section .card {
 
       async function ensureAdminSessionReady(force = false) {
         if (adminSessionCheckPromise) return adminSessionCheckPromise;
-        const token = String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
+        const token = String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
         if (!token) {
           setAdminAuthRetryButtonMode(false);
           showAdminAuthOverlay("登入已過期，請重新登入後繼續。", true);
@@ -8753,7 +8779,7 @@ body.preview-white-cards #order-page-section .card {
             return;
           }
           if (adminBackgroundSessionPromise || adminSessionCheckPromise || Date.now() - adminBackgroundSessionAttemptAt < 60000) return;
-          const token = sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+          const token = (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
           if (!token) return;
           adminBackgroundSessionAttemptAt = Date.now();
           const check = validateExistingAdminSession(token, { redirectOnExpired: false, background: true });
@@ -8799,7 +8825,7 @@ body.preview-white-cards #order-page-section .card {
         adminAuthNavigationPending = true;
         adminAuthBlocksDataLoad = true;
         if (forceLogin) {
-          sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+          (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
           clearAdminAuthSession();
           adminLoginOrderBootstrap = null;
           sessionStorage.removeItem(ADMIN_LINE_STATE_KEY + ":forceLoginQueued");
@@ -8811,7 +8837,7 @@ body.preview-white-cards #order-page-section .card {
         setAdminAuthRetryButtonMode(false);
         if (!isLineLoginConfigured()) {
           clearAdminAuthSession();
-          sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+          (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
           throw new Error("LINE_AUTH_CONFIG_MISSING");
         }
 
@@ -9202,16 +9228,17 @@ body.preview-white-cards #order-page-section .card {
             typeof payload.adminSessionToken === "string" &&
             payload.adminSessionToken.trim()
           ) {
-            sessionStorage.setItem(
+            (window.AdminSessionStorage || sessionStorage).setItem(
               ADMIN_LINE_SESSION_TOKEN_KEY,
               payload.adminSessionToken.trim(),
             );
+            adminPersistentSessionChangePending = false;
             const adminDisplayName = String(
               payload.adminDisplayName || "",
             ).trim();
             if (adminDisplayName) {
               currentAdminName = adminDisplayName;
-              sessionStorage.setItem(
+              (window.AdminSessionStorage || sessionStorage).setItem(
                 ADMIN_DISPLAY_NAME_KEY,
                 adminDisplayName,
               );
@@ -9261,7 +9288,7 @@ body.preview-white-cards #order-page-section .card {
           publishAdminAuthDiagnostic({ requestId: diagnosticRequestId, errorCode: errorCode || "ADMIN_AUTH_REJECTED", httpStatus: response.status, responseFormat: "json" });
           window.AdminDiagnostics?.finishFlow?.(authFlow, { outcome: "failure", code: errorCode || "UNCONFIRMED", requestId: diagnosticRequestId });
           clearAdminAuthSession();
-          sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+          (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
           clearAdminAuthQuery();
           setAdminAuthRetryButtonMode(false);
           clearAdminNetworkRecoveryPending("authCallback");
@@ -9327,10 +9354,10 @@ body.preview-white-cards #order-page-section .card {
         const requestId = createAdminDiagnosticRequestId("adminValidateSession");
         let diagnosticRequestId = requestId;
         const revision = adminSessionVerificationRevision;
-        const isStale = () => sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== token ||
+        const isStale = () => (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== token ||
           adminSessionVerificationRevision !== revision;
         const acceptNewerVerification = () => {
-          if (sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== token || adminSessionVerificationRevision === revision) return false;
+          if ((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== token || adminSessionVerificationRevision === revision) return false;
           if (!background) adminAuthBlocksDataLoad = false;
           return true;
         };
@@ -9362,7 +9389,7 @@ body.preview-white-cards #order-page-section .card {
           diagnosticRequestId = flight.requestId;
           const { response, payload } = await flight.work;
           if (superseded()) return false;
-          if (!background && !sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) &&
+          if (!background && !(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) &&
               payload?.action === "adminValidateSession" && payload?.error === "ADMIN_SESSION_REQUIRED") {
             setAdminAuthRetryButtonMode(false);
             showAdminAuthOverlay("登入已過期，請重新登入後繼續；尚未重新送出任何操作。", true);
@@ -9377,7 +9404,7 @@ body.preview-white-cards #order-page-section .card {
             return true;
           }
           if (payload.ok === false && payload.error === "ADMIN_SESSION_REQUIRED") {
-            sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+            (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
             setAdminAuthRetryButtonMode(false);
             if (background) reportBackgroundStatus("登入已過期，填寫內容會保留；送出前需重新登入。");
             else if (redirectOnExpired) await startAdminAuth();
@@ -9437,7 +9464,7 @@ body.preview-white-cards #order-page-section .card {
         adminAuthBlocksDataLoad = false;
         showAdminAuthOverlay("管理員登入確認中...", false);
         const existingSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
 
         if (existingSessionToken) {
@@ -9453,9 +9480,20 @@ body.preview-white-cards #order-page-section .card {
         return false;
       }
 
+      function signOutAdminBrowser() {
+        if (typeof persistAdminCreateDraft === "function") persistAdminCreateDraft();
+        (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+        (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_DISPLAY_NAME_KEY);
+        adminSessionVerificationRevision++;
+        adminAuthBlocksDataLoad = true;
+        clearAdminAuthSession();
+        setAdminAuthRetryButtonMode(false);
+        showAdminAuthOverlay("已登出此瀏覽器，請重新登入 LINE。", true, false, false, true);
+      }
+
       // ADMIN_SETTINGS_CONTROLS_START
       function openAdminSettings(section = "menu") {
-        const token = String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "");
+        const token = String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "");
         if (!token) { showAdminAuthOverlay("請先登入後台。", true); return; }
         switchAdminTab("settings", section);
       }
@@ -9481,7 +9519,7 @@ body.preview-white-cards #order-page-section .card {
       let adminBannerSettingsFlight = null;
       async function loadAdminBannerSettings() {
         if (adminBannerSettingsFlight) return adminBannerSettingsFlight;
-        const token = String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "");
+        const token = String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "");
         if (!token) return;
         const fileInput = document.getElementById("productBannerImageFile");
         const uploadButton = document.getElementById("adminBannerUploadButton");
@@ -9495,10 +9533,10 @@ body.preview-white-cards #order-page-section .card {
               body:JSON.stringify({action:"adminReadProductCatalog", includeOperations:false, requestId:createAdminDiagnosticRequestId("adminReadProductCatalog"), adminSessionToken:token})
             }, ADMIN_READ_PRODUCT_CATALOG_TIMEOUT_MS);
             const result = await response.json();
-            if (String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "") !== token) return;
+            if (String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "") !== token) return;
             if (result?.error === "ADMIN_SESSION_REQUIRED") {
               document.getElementById("admin-settings-page-section").hidden = true;
-              sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+              (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
               showAdminAuthOverlay("登入已過期，請重新登入。", true);
               return;
             }
@@ -9525,7 +9563,7 @@ body.preview-white-cards #order-page-section .card {
       let adminSeasonViewMode = "";
       async function openAdminSeasonPreparation(mode = "history") {
         const panel = document.getElementById("season-history-page-section");
-        const token = String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "");
+        const token = String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "");
         if (!panel || !token || ORDER_SYSTEM_CONFIG.features?.adminSeasonPreparation !== true) return;
         mode = mode === "prepare" ? "prepare" : "history";
         const openId = ++adminSeasonOpenId;
@@ -9556,24 +9594,24 @@ body.preview-white-cards #order-page-section .card {
             await load("script", "admin-seasons.js?v=20261027-settings-spacing-production-v2");
           })().catch(error => { adminSeasonModuleFlight = null; throw error; });
           await adminSeasonModuleFlight;
-          if (openId !== adminSeasonOpenId || String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "") !== token) return;
+          if (openId !== adminSeasonOpenId || String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "") !== token) return;
           if (adminSeasonView && adminSeasonViewToken === token && adminSeasonViewMode === mode) return;
           adminSeasonView?.clear();
           adminSeasonViewToken = token;
           adminSeasonViewMode = mode;
           adminSeasonView = window.AdminSeasons.mount(panel, async (action, input) => {
-            if (String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "") !== token) throw new Error("ADMIN_SESSION_REQUIRED");
+            if (String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "") !== token) throw new Error("ADMIN_SESSION_REQUIRED");
             const response = await fetchWithTimeout(GAS_ORDERS_API_URL, {
               method: "POST", headers: {"Content-Type":"text/plain;charset=utf-8"},
               body: JSON.stringify({...input, action, adminSessionToken:token})
             }, 60000, true);
-            if (String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "") !== token) {
+            if (String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "") !== token) {
               if (adminSeasonViewToken === token) { adminSeasonView?.clear(); adminSeasonView = null; adminSeasonViewToken = ""; }
               throw new Error("ADMIN_SESSION_REQUIRED");
             }
             if (!response.ok) throw new Error("SEASON_SERVICE_UNAVAILABLE");
             const result = await response.json();
-            if (String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "") !== token) throw new Error("ADMIN_SESSION_REQUIRED");
+            if (String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "") !== token) throw new Error("ADMIN_SESSION_REQUIRED");
             if (result.error === "ADMIN_SESSION_REQUIRED" && adminSeasonViewToken === token) { adminSeasonView?.clear(); adminSeasonView = null; adminSeasonViewToken = ""; showAdminAuthOverlay("登入已失效，請重新登入。", true); }
             return result;
           }, {allowExecution:false, mode});
@@ -9583,7 +9621,7 @@ body.preview-white-cards #order-page-section .card {
       }
 
       function switchAdminTab(tabName, settingsSection = "menu") {
-        if (tabName === "settings" && !sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) { showAdminAuthOverlay("請先登入後台。", true); return; }
+        if (tabName === "settings" && !(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) { showAdminAuthOverlay("請先登入後台。", true); return; }
         if (tabName === "systemRecords") { openAdminSettings("records"); return; }
         const normalizedTabName =
           ADMIN_TAB_NAMES.has(tabName) &&
@@ -9755,7 +9793,7 @@ body.preview-white-cards #order-page-section .card {
           return adminShippingBatches;
         }
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         if (!adminSessionToken) {
           setShippingBatchManagementFeedback(
@@ -10042,7 +10080,7 @@ body.preview-white-cards #order-page-section .card {
           return;
         }
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         if (!adminSessionToken) {
           if (feedback) feedback.innerText = "登入已過期，請重新登入 LINE。";
@@ -10104,7 +10142,7 @@ body.preview-white-cards #order-page-section .card {
       async function deleteAdminShippingBatch(batchId) {
         const batch = adminShippingBatches.find(item => item.batchId === batchId);
         if (!batch || batch.canDelete !== true || adminShippingBatchSubmitting) return;
-        const adminSessionToken = String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
+        const adminSessionToken = String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
         if (!adminSessionToken) {
           setShippingBatchManagementFeedback("登入已過期，請重新登入 LINE。", "error");
           return;
@@ -10157,7 +10195,7 @@ body.preview-white-cards #order-page-section .card {
           return;
         }
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         adminShippingBatchSubmitting = true;
         setShippingBatchManagementFeedback("正在關閉批次...");
@@ -10571,7 +10609,7 @@ function cancelProductManagementEdit(button) {
         if (readPendingInventorySave() || readPendingProductSave() || document.querySelector('.product-admin-card.editing')) {
           setProductManagementFeedback('請先完成或收合目前編輯，並核對待確認的儲存結果，再切換庫存。','error'); return;
         }
-        const token = String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || '').trim();
+        const token = String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || '').trim();
         if (!token) {setProductManagementFeedback('請先登入管理後台。','error');return;}
         sharedFruitMigrationInFlight = true;
         setProductManagementFeedback('正在備份並切換庫存，請勿重複操作…');
@@ -11149,7 +11187,7 @@ function cancelProductManagementEdit(button) {
         const input = document.getElementById("productBannerImageFile");
         const file = input?.files?.[0] || null;
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
 
         if (!adminSessionToken) {
@@ -11256,7 +11294,7 @@ function cancelProductManagementEdit(button) {
         const status = editor?.querySelector("[data-product-image-status]");
         const file = input?.files?.[0] || null;
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         if (!adminSessionToken) {
           if (status) status.textContent = "登入已過期，請重新登入 LINE。";
@@ -11450,7 +11488,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         if(productGroupSaveInFlight || productManagementSaveInFlight || productImageSaveInFlight)return;
         const feedback=document.getElementById('productGroupFeedback');let config;
         try{config=readProductGroupSettingsForm();}catch(e){feedback.textContent=productGroupErrorMessage(e.message);return;}
-        const token=sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+        const token=(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
         if(!token){feedback.textContent=productGroupErrorMessage('ADMIN_SESSION_REQUIRED');return;}
         productGroupSaveInFlight=true;productManagementSaveInFlight=true;adminProductCatalogMutationEpoch++;
         const controls=[...document.querySelectorAll('#productGroupModal button,#productGroupModal input,#productGroupModal textarea,#product-page-section button,#product-page-section input,#product-page-section select')].map(element=>({element,disabled:element.disabled}));
@@ -11469,7 +11507,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       async function deleteProductGroup(name) {
         if(productGroupSaveInFlight || productManagementSaveInFlight || productImageSaveInFlight)return;
         if(adminProductCatalog.some(p=>p.variety===name)){setProductManagementFeedback(productGroupErrorMessage('PRODUCT_GROUP_NOT_EMPTY'),'error');return;}
-        const token=sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+        const token=(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
         if(!token){setProductManagementFeedback(productGroupErrorMessage('ADMIN_SESSION_REQUIRED'),'error');return;}
         if(!confirm(`確定刪除「${name}」群組及其規格、運費設定？只有沒有商品的群組可以刪除。`))return;
         const expectedRevision=getProductGroupConfig(name)?.revision || 0;
@@ -11604,7 +11642,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         }
 
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         try {
           const response = await fetch(GAS_ORDERS_API_URL, {
@@ -11964,7 +12002,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         }
 
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         adminInventoryAdjustmentSubmitting = true;
         const inventoryFlow = window.AdminDiagnostics?.beginFlow?.("save");
@@ -12305,7 +12343,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
 
       async function performProductFieldSave(plan, measurement) {
-        const token = String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || '').trim();
+        const token = String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || '').trim();
         if (!token) { setProductManagementFeedback('登入已過期，修改內容會保留；請恢復登入後再儲存。','error'); return false; }
         let pending;
         const signature = value => JSON.stringify({productId:value.productId,changes:value.changes});
@@ -12418,7 +12456,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
       async function performProductManagementSave(payloadPatch, measurement) {
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
 
         if (!adminSessionToken) {
@@ -13510,7 +13548,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         try {
           const baseUrl = String(GAS_ORDERS_API_URL || "").trim();
           const adminSessionToken = String(
-            sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+            (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
           ).trim();
 
           if (adminReadStatusEl && !silent) {
@@ -13565,7 +13603,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           ).trim();
           if (adminDisplayName) {
             currentAdminName = adminDisplayName;
-            sessionStorage.setItem(ADMIN_DISPLAY_NAME_KEY, adminDisplayName);
+            (window.AdminSessionStorage || sessionStorage).setItem(ADMIN_DISPLAY_NAME_KEY, adminDisplayName);
           }
 
           if (
@@ -13650,7 +13688,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             },
           });
           if (String(error && error.message) === "ADMIN_SESSION_REQUIRED") {
-            sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+            (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
             showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
             return null;
           }
@@ -14040,7 +14078,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
 
       function hasAdminOrderPageRequestForCurrentSession() {
-        const token = sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+        const token = (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
         return [...adminOrderPageRequests.keys()].some(key => JSON.parse(key)[0] === token);
       }
 
@@ -14074,7 +14112,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             globalOrderCount: adminOrderReadMeta.globalOrderCount || 0, filter,
             version: adminOrderReadMeta.snapshotVersion, liveVersion: adminOrderReadMeta.snapshotLiveVersion });
         }
-        const token = String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
+        const token = String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
         const mutationRevision = adminOrderMutationRevision;
         const key = JSON.stringify([token, filter, mutationRevision]);
         if (adminOrderPageRequests.has(key)) return adminOrderPageRequests.get(key);
@@ -14111,7 +14149,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
               payload = await read();
               if (payload?.error === "ADMIN_ORDER_SNAPSHOT_VERSION_NOT_READY") payload = await read();
             }
-            if (sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== token || mutationRevision !== adminOrderMutationRevision) return null;
+            if ((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== token || mutationRevision !== adminOrderMutationRevision) return null;
             if (payload?.error === "ADMIN_SESSION_REQUIRED") throw new Error("ADMIN_SESSION_REQUIRED");
             if (payload?.ok !== true || payload.action !== "adminReadOrderSnapshot") throw new Error(payload?.error || "ADMIN_ORDER_SNAPSHOT_PAGE_UNAVAILABLE");
             const integer = value => Number.isInteger(value) && value >= 0;
@@ -14134,9 +14172,9 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
               ? { ...payload, orders: [], totalCount: 0, totalPages: 1, page: 1, filter }
               : payload);
           } catch (error) {
-            if (sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== token) return null;
+            if ((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== token) return null;
             if (error?.message === "ADMIN_SESSION_REQUIRED") {
-              sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+              (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
               clearAdminOrderSnapshotSessionCache();
               setAdminAuthRetryButtonMode(false);
               showAdminAuthOverlay("登入已過期，請重新登入後繼續。", true);
@@ -14207,7 +14245,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
       // Classify the existing no-overwrite guard without logging session or version values.
       function getAdminWorkspaceContextChangeCode(context) {
-        if (context.token !== sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) return "WORKSPACE_SESSION_CHANGED";
+        if (context.token !== (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) return "WORKSPACE_SESSION_CHANGED";
         if (context.queryRevision !== adminOrderQueryRequestId) return "WORKSPACE_QUERY_CHANGED";
         if (context.mutationRevision !== adminOrderMutationRevision) return "WORKSPACE_MUTATION_CHANGED";
         if (context.viewVersion !== adminOrderReadMeta.snapshotLiveVersion) return "WORKSPACE_VERSION_CHANGED";
@@ -14220,11 +14258,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       function resetAdminCompleteWorkspaceRetry() {
         if (adminCompleteWorkspaceTimer !== null) window.clearTimeout(adminCompleteWorkspaceTimer);
         adminCompleteWorkspaceTimer = null;
-        adminCompleteWorkspaceRetry = { token: sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY), failures: 0, nextAttemptAt: 0 };
+        adminCompleteWorkspaceRetry = { token: (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY), failures: 0, nextAttemptAt: 0 };
       }
 
       function syncAdminCompleteWorkspaceRetrySession() {
-        if (adminCompleteWorkspaceRetry.token !== sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) resetAdminCompleteWorkspaceRetry();
+        if (adminCompleteWorkspaceRetry.token !== (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) resetAdminCompleteWorkspaceRetry();
       }
 
       function recordAdminCompleteWorkspaceFailure(token) {
@@ -14252,7 +14290,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         if (adminOrderViewHasDraft() || adminBrowserIsOffline() || document.visibilityState === "hidden") {
           queueAdminCompleteWorkspaceLoad(15000); return false;
         }
-        const context = { token: sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY),
+        const context = { token: (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY),
           queryRevision: adminOrderQueryRequestId, mutationRevision: adminOrderMutationRevision,
           viewVersion: adminOrderReadMeta.snapshotLiveVersion };
         const flow = window.AdminDiagnostics?.beginFlow?.("workspace");
@@ -14301,7 +14339,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         try {
           const baseUrl = String(GAS_ORDERS_API_URL || "").trim();
           const adminSessionToken = String(
-            sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+            (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
           ).trim();
           if (!baseUrl || !adminSessionToken) {
             throw new Error("ADMIN_SESSION_REQUIRED");
@@ -14368,7 +14406,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           return { orders, payload, fullSnapshot: cacheRestored, cacheRestored };
         } catch (error) {
           if (String(error?.message || "") === "ADMIN_SESSION_REQUIRED") {
-            sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+            (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
             clearAdminOrderSnapshotSessionCache();
             showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
           }
@@ -14378,7 +14416,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
       let adminOrderSnapshotReadPromise = null;
       async function performAdminOrderSnapshotFetch(options = {}) {
-        const contextKey = JSON.stringify([sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY), adminOrderMutationRevision]);
+        const contextKey = JSON.stringify([(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY), adminOrderMutationRevision]);
         if (adminOrderSnapshotReadPromise) {
           const previous = adminOrderSnapshotReadPromise;
           if (!options.forceReload && !options.requiredVersion && previous.adminReadContext === contextKey) return previous;
@@ -14396,13 +14434,13 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       async function performAdminOrderSnapshotFetchOnce(options = {}) {
         const silent = options && options.silent === true;
         const forceReload = options && options.forceReload === true;
-        const adminSessionToken = String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
+        const adminSessionToken = String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
         const mutationRevision = adminOrderMutationRevision;
         const bootstrap = options.initialWorkspace === true ? adminLoginOrderBootstrap : null;
         if (bootstrap) adminLoginOrderBootstrap = null;
         let startupFilter = "";
         const startupContextIsCurrent = () => mutationRevision === adminOrderMutationRevision &&
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) === adminSessionToken &&
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) === adminSessionToken &&
           startupFilter === JSON.stringify(getAdminOrderPageFilter(1));
         const adminReadStatusEl = document.getElementById("adminReadStatus");
         const requestId =
@@ -14465,7 +14503,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             parseError.adminFrontendStage = "FRONTEND_PARSE";
             throw parseError;
           }
-          if (sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== adminSessionToken) return null;
+          if ((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== adminSessionToken) return null;
           if (payload?.error === "ADMIN_SESSION_REQUIRED") {
             throw new Error("ADMIN_SESSION_REQUIRED");
           }
@@ -14490,7 +14528,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           ).trim();
           if (adminDisplayName) {
             currentAdminName = adminDisplayName;
-            sessionStorage.setItem(ADMIN_DISPLAY_NAME_KEY, adminDisplayName);
+            (window.AdminSessionStorage || sessionStorage).setItem(ADMIN_DISPLAY_NAME_KEY, adminDisplayName);
           }
           markAdminSessionVerified();
           const decodeStartedAt = Date.now();
@@ -14502,7 +14540,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                 payload, true,
               )
             : await mergeAdminOrderSnapshotPayload(payload);
-          if (mutationRevision !== adminOrderMutationRevision || sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== adminSessionToken) return null;
+          if (mutationRevision !== adminOrderMutationRevision || (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== adminSessionToken) return null;
           clearAdminNetworkRecoveryPending("orders");
           if (
             payload.unchanged === true &&
@@ -14531,7 +14569,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           });
           return orders;
         } catch (error) {
-          if (String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim() !== adminSessionToken) return null;
+          if (String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim() !== adminSessionToken) return null;
           const classification = classifyAdminReadFrontendError(error);
           recordAdminReadBreadcrumb(classification.event, {
             requestId,
@@ -14550,7 +14588,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             },
           });
           if (String(error && error.message) === "ADMIN_SESSION_REQUIRED") {
-            sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+            (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
             clearAdminOrderSnapshotSessionCache();
             setAdminAuthRetryButtonMode(false);
             showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
@@ -14613,7 +14651,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         if (
           adminBrowserIsOffline() ||
           adminNetworkRecoveryPending !== "orders" ||
-          !sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY)
+          !(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)
         ) return null;
 
         if (options.silent !== true) {
@@ -14630,7 +14668,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         );
         if (
           adminBrowserIsOffline() ||
-          !sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY)
+          !(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)
         ) return null;
 
         if (options.silent !== true) {
@@ -14704,7 +14742,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           return { ok: true, syncedCount: 0, skipped: true };
         }
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         const requestId = createAdminDiagnosticRequestId(
           "adminSyncOrderSnapshot",
@@ -14743,7 +14781,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           return payload;
         } catch (error) {
           if (String(error?.message || "") === "ADMIN_SESSION_REQUIRED") {
-            sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+            (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
             showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
           }
           return null;
@@ -14925,19 +14963,19 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       window.hideAdminAuthOverlay = hideAdminAuthOverlay;
 
       async function fetchAdminProductCatalogFromGas({ fresh = false, preserveDraft = false } = {}) {
-        const adminSessionToken = String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
+        const adminSessionToken = String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
         if (adminProductCatalogLoadPromise?.sessionToken === adminSessionToken) {
           if (!fresh) return adminProductCatalogLoadPromise;
           await adminProductCatalogLoadPromise;
           // A new opener must read after earlier in-flight data, not reuse an
           // older response that started before a product change.
-          if (adminSessionToken !== String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim()) return null;
+          if (adminSessionToken !== String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim()) return null;
         }
 
         const readEpoch = adminProductCatalogMutationEpoch;
         const generation = ++productCatalogReadGeneration;
         const current = () => generation === productCatalogReadGeneration &&
-          adminSessionToken === String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
+          adminSessionToken === String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
         const loadPromise = (async () => {
         setAdminProductCatalogState(false, "讀取管理員商品目錄中...");
         adminProductCatalogLoading = true;
@@ -14971,7 +15009,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           console.error("GAS 商品目錄讀取失敗", error);
           adminProductCatalogLoading = false;
           if (String(error?.message) === "ADMIN_SESSION_REQUIRED") {
-            sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+            (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
             setAdminAuthRetryButtonMode(false);
             if (!preserveDraft) showAdminAuthOverlay("登入已過期，請重新登入後繼續。", true);
           }
@@ -15031,7 +15069,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           productStatisticsGroups = adminGroupOrders;
           productStatisticsGroupRevision++;
         }
-        return JSON.stringify([sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY), productCatalogReadGeneration, productStatisticsGroupRevision,
+        return JSON.stringify([(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY), productCatalogReadGeneration, productStatisticsGroupRevision,
           adminProductCatalogVersion, adminProductCatalogMutationEpoch, adminOrderMutationRevision,
           adminOrderReadMeta.snapshotLiveVersion || "", adminOrderSnapshotVersion]);
       }
@@ -15071,9 +15109,9 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
 
       async function loadProductOperations(force = false) {
-        const token = sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+        const token = (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
         if (adminProductCatalogLoadPromise?.sessionToken === token) await adminProductCatalogLoadPromise;
-        if (!token || token !== sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) ||
+        if (!token || token !== (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) ||
             !adminProductsReady || productManagementSaveInFlight) return null;
         const key = getProductStatisticsKey();
         if (productStatisticsFlight?.key === key) return productStatisticsFlight.promise;
@@ -16427,7 +16465,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       async function fetchAdminOrderByNoFromGas(orderNo) {
         const normalizedOrderNo = String(orderNo || "").trim();
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         if (!normalizedOrderNo || !adminSessionToken) {
           throw new Error("ADMIN_SESSION_REQUIRED");
@@ -16544,7 +16582,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           );
         } catch (error) {
           if (String(error?.message || "") === "ADMIN_SESSION_REQUIRED") {
-            sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+            (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
             showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
           }
           return false;
@@ -16557,7 +16595,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const orderNo = String(adminCancelOrderContext.orderNo || "").trim();
         const feedback = document.getElementById("adminCancelOrderFeedback");
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
 
         if (!orderNo) {
@@ -16569,7 +16607,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         }
 
         if (!adminSessionToken) {
-          sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+          (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
           showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
           if (feedback) {
             feedback.classList.add("is-error");
@@ -16620,7 +16658,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           ) {
             const errorCode = String(payload?.errorCode || "");
             if (errorCode === "ADMIN_SESSION_REQUIRED") {
-              sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+              (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
               showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
             }
             if (await recoverConfirmedAdminCancellation(orderNo, feedback)) {
@@ -17268,7 +17306,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const payload = {
           action: "adminUpdateOrderContent",
           adminSessionToken: String(
-            sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+            (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
           ).trim(),
           orderNo: String(order.orderNo || ""),
           discountAmount,
@@ -17381,7 +17419,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             result.action !== "adminUpdateOrderContent"
           ) {
             if (result?.errorCode === "ADMIN_SESSION_REQUIRED") {
-              sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+              (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
               showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
             }
             const saveError = new Error(
@@ -17728,10 +17766,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         }
 
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         if (!adminSessionToken) {
-          sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+          (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
           showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
           adminNoteDisableForExpiredSession(card, editor);
           return;
@@ -17771,7 +17809,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             const errorCode = String(payload?.errorCode || "");
             diagnosticCode = errorCode || "UNCONFIRMED";
             if (errorCode === "ADMIN_SESSION_REQUIRED") {
-              sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+              (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
               showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
               adminNoteDisableForExpiredSession(card, editor);
               return;
@@ -17800,7 +17838,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           adminNoteSetFeedback(editor, "已寫入，正在重新讀取訂單…");
           const adminOrders = await fetchAdminOrdersFromGas();
           if (!Array.isArray(adminOrders) || !renderAdminOrders(adminOrders)) {
-            if (!sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) {
+            if (!(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) {
               adminNoteDisableForExpiredSession(card, editor);
               return;
             }
@@ -18483,10 +18521,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
         const restoreState = captureAdminOrderCardRestoreState(card);
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         if (!adminSessionToken) {
-          sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+          (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
           showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
           adminMarkOrderShippedSetFeedback(
             panel,
@@ -18540,7 +18578,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           ) {
             const errorCode = String(payload?.errorCode || "");
             if (errorCode === "ADMIN_SESSION_REQUIRED") {
-              sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+              (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
               showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
             }
             adminMarkOrderShippedSetSaving(card, panel, false);
@@ -18761,11 +18799,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         }
 
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
 
         if (!adminSessionToken) {
-          sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+          (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
           showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
           adminWorkflowSetFeedback(
             editor,
@@ -18819,7 +18857,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             diagnosticCode = errorCode || "UNCONFIRMED";
 
             if (errorCode === "ADMIN_SESSION_REQUIRED") {
-              sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+              (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
               showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
             }
 
@@ -18947,7 +18985,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const previewLabel =
           noticeMode === "reschedule" ? "出貨日期異動" : "出貨日期已確認";
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
 
         if (!orderNo) {
@@ -18970,7 +19008,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         }
 
         if (!adminSessionToken) {
-          sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+          (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
           showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
           if (feedback) {
             feedback.classList.add("is-error");
@@ -19028,7 +19066,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           ) {
             const errorCode = String(payload?.errorCode || "");
             if (errorCode === "ADMIN_SESSION_REQUIRED") {
-              sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+              (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
               showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
             }
             throw new Error(errorCode || "SHIPPING_DATE_NOTICE_FAILED");
@@ -19253,7 +19291,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const reason = String(selectedReason || "").trim();
         const feedback = card.querySelector(".admin-notification-feedback");
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
 
         if (!orderNo || !changedFieldsSnapshot || !orderVersion) {
@@ -19359,7 +19397,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const button = card.querySelector(".btn-resend-notice");
         const feedback = card.querySelector(".admin-notification-feedback");
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         const customMessage = String(
           card.querySelector(".admin-notification-message-preview")?.value ||
@@ -19430,7 +19468,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             payload.action !== action
           ) {
             if (payload?.errorCode === "ADMIN_SESSION_REQUIRED") {
-              sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+              (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
               showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
             }
             throw new Error(payload?.errorCode || "NOTIFICATION_FAILED");
@@ -20489,7 +20527,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       async function loadCompleteShippingManifestOrders(requestSource = "manifest_retry") {
         const range = getShippingManifestDateRange();
         const key = JSON.stringify([
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
           shippingManifestDateMode === "pending" ? "pending" : "date",
           range.startDate, range.endDate,
         ]);
@@ -20529,7 +20567,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           return false;
         }
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         if (!adminSessionToken) {
           shippingManifestRemoteLoading = false;
@@ -20561,7 +20599,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           }
           if (
             requestId !== shippingManifestLoadRequestId ||
-            sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== adminSessionToken
+            (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== adminSessionToken
           ) {
             return false;
           }
@@ -20593,7 +20631,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           return true;
         } catch (error) {
           console.error("讀取完整出貨總表失敗", error);
-          if (requestId === shippingManifestLoadRequestId && sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) === adminSessionToken) {
+          if (requestId === shippingManifestLoadRequestId && (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) === adminSessionToken) {
             shippingManifestRemoteLoading = false;
             shippingManifestRemoteError = String(
               error?.name === "AbortError" ? "GAS_TIMEOUT" : error?.message || "SHIPPING_MANIFEST_READ_FAILED",
@@ -22007,7 +22045,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         }
 
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         if (!adminSessionToken) {
           showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
@@ -22016,14 +22054,14 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         }
         try {
           const payload = await fetchAdminEzcatCandidates(startDate, endDate, adminSessionToken, "export_modal");
-          if (requestId !== ezcatExportLoadRequestId || sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== adminSessionToken) return;
+          if (requestId !== ezcatExportLoadRequestId || (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== adminSessionToken) return;
           applyEzcatExportCandidateData(
             payload.candidates,
             payload.recentBatches,
           );
           if (feedback) feedback.innerText = "";
         } catch (error) {
-          if (requestId !== ezcatExportLoadRequestId || sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== adminSessionToken) return;
+          if (requestId !== ezcatExportLoadRequestId || (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== adminSessionToken) return;
           console.error("讀取黑貓匯出清單失敗", error);
           if (feedback) {
             feedback.classList.add("is-error");
@@ -22139,7 +22177,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         );
         const feedback = document.getElementById("ezcatExportModalFeedback");
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         if (!adminSessionToken) {
           showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
@@ -22213,7 +22251,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         if (ezcatExportSubmitting || !batchId) return;
         const feedback = document.getElementById("ezcatExportModalFeedback");
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         if (!adminSessionToken) {
           showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
@@ -22613,7 +22651,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         }
 
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         if (!adminSessionToken) {
           showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
@@ -22750,7 +22788,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             body: JSON.stringify({
               ...payload,
               adminSessionToken: String(
-                sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+                (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
               ).trim(),
             }),
           },
@@ -22759,7 +22797,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const result = await response.json();
         if (!response.ok || result?.ok !== true) {
           if (result?.errorCode === "ADMIN_SESSION_REQUIRED") {
-            sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+            (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
             showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
           }
           const error = new Error(result?.errorCode || "GROUP_ORDER_REQUEST_FAILED");
@@ -23255,7 +23293,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           });
         }
         if (refreshBtn) {
-          refreshBtn.addEventListener("click", refreshAdminOrdersFromOverlay);
+          refreshBtn.addEventListener("click", () => {
+            if (adminPersistentSessionChangePending) { window.location.reload(); return; }
+            void refreshAdminOrdersFromOverlay();
+          });
         }
         if (closeBtn) {
           closeBtn.addEventListener("click", hideAdminAuthOverlay);
@@ -25183,7 +25224,7 @@ ${adminNote}
         output.textContent = "正在讀取集中紀錄…";
         try {
           if (!window.AdminDiagnostics) throw new Error("診斷功能尚未載入，請重新整理。");
-          output.textContent = await window.AdminDiagnostics.query(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY));
+          output.textContent = await window.AdminDiagnostics.query((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY));
         } catch { output.textContent = "集中紀錄暫時無法讀取；請確認管理員登入與網路。本機紀錄仍保留。"; }
         finally { button.disabled = false; }
       }
@@ -25298,7 +25339,7 @@ ${adminNote}
               recordAdminShipmentDiagnostic(pending, "RECONCILE", lastCode, {elapsedMs: Date.now() - startedAt});
               break;
             }
-            const token = String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
+            const token = String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
             let stage = "READBACK_REQUEST", httpStatus = null, responseFormat = "unknown";
             const attemptStartedAt = Date.now();
             setBatchFeedback(`正在查證上次寄出結果（${index + 1}/3），不會重送…`);
@@ -25353,7 +25394,7 @@ ${adminNote}
                 elapsedMs: Date.now() - attemptStartedAt, httpStatus: error?.httpStatus || httpStatus,
                 responseFormat: error?.responseFormat || responseFormat});
               if (lastCode === "ADMIN_SESSION_REQUIRED") {
-                sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+                (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
                 setAdminAuthRetryButtonMode(false);
                 showAdminAuthOverlay("登入已過期，重新登入後會繼續查證；不會重新寄出或推送。", true);
               }
@@ -25453,7 +25494,7 @@ ${adminNote}
         }
 
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         if (!adminSessionToken) {
           showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
@@ -25483,7 +25524,7 @@ ${adminNote}
                 {elapsedMs: Date.now() - batchStartedAt, httpStatus: batchHttpStatus, responseFormat: "json"});
               clearPendingAdminShipment();
               if (code === "ADMIN_SESSION_REQUIRED") {
-                sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+                (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
                 setAdminAuthRetryButtonMode(false);
                 showAdminAuthOverlay("登入已過期，本次尚未寄出，請重新登入。", true);
               }
@@ -25777,7 +25818,7 @@ ${adminNote}
         }
 
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         if (!adminSessionToken) {
           showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
@@ -25805,7 +25846,7 @@ ${adminNote}
             !Array.isArray(payload.customers)
           ) {
             if (payload?.errorCode === "ADMIN_SESSION_REQUIRED") {
-              sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+              (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
               showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
             }
             throw new Error(payload?.errorCode || "CUSTOMER_SEARCH_FAILED");
@@ -25921,7 +25962,7 @@ ${adminNote}
         }
 
         const adminSessionToken = String(
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
         if (!adminSessionToken) return;
 
@@ -26162,7 +26203,7 @@ ${adminNote}
           if (!modal.classList.contains("open")) return;
           if (products && !document.querySelector("#modal-product-list .product-edit-row")) resetModalProductRows();
           feedback.className = products ? "admin-content-feedback" : "admin-content-feedback is-error";
-          const hasSession = !!sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+          const hasSession = !!(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
           feedback.innerText = products ? "" : hasSession
             ? "商品更新失敗，填寫內容已保留。請按「重新讀取商品」。"
             : "登入已過期，填寫內容已保留。請重新登入後繼續。";
@@ -26497,7 +26538,7 @@ ${adminNote}
           if (remainingMs <= 0) { checkFailed = true; break; }
           let readingResponse = true;
           try {
-            const recoverySessionToken = String(sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
+            const recoverySessionToken = String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "").trim();
             const response = await fetchWithTimeout(
               GAS_ORDERS_API_URL,
               {
@@ -26528,7 +26569,7 @@ ${adminNote}
               result?.errorCode === "ADMIN_SESSION_REQUIRED"
             ) {
               sessionExpired = true;
-              sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+              (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
               showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
               break;
             }
@@ -26621,7 +26662,7 @@ ${adminNote}
                 Boolean(errorCode);
               if (errorCode === "ADMIN_SESSION_REQUIRED") {
                 sessionExpired = true;
-                sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+                (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
                 showAdminAuthOverlay("⚠️ 登入已過期，請重新登入 LINE", true);
               } else if (
                 serverConfirmedFailure &&
@@ -26722,7 +26763,7 @@ ${adminNote}
         }
         if (
           !adminInitialOrdersReady &&
-          sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY)
+          (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)
         ) {
           setAdminNetworkRecoveryPending("orders");
           showAdminAuthOverlay(
@@ -26775,7 +26816,7 @@ ${adminNote}
           }
           if (
             recovery === "orders" &&
-            sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY)
+            (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)
           ) {
             for (
               let attempt = 0;
@@ -26824,7 +26865,7 @@ ${adminNote}
           return;
         }
         if (adminCreateProductsRefreshing || adminAddOrderOpening) return;
-        if (!sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) {
+        if (!(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) {
           persistAdminCreateDraft();
           setAdminAuthRetryButtonMode(false);
           showAdminAuthOverlay("登入已過期，填寫內容已保留，請重新登入後繼續。", true);
@@ -26873,7 +26914,7 @@ ${adminNote}
         const payload = {
           action: "adminCreateOrder",
           adminSessionToken: String(
-            sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
+            (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
           ).trim(),
           recipientName:
             document.getElementById("new-name")?.value.trim() || "",
@@ -26977,7 +27018,7 @@ ${adminNote}
             !String(result.created.orderNo || "").trim()
           ) {
             if (result?.errorCode === "ADMIN_SESSION_REQUIRED") {
-              sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+              (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
               persistAdminCreateDraft();
               setAdminAuthRetryButtonMode(false);
               showAdminAuthOverlay("登入已過期，填寫內容已保留，請重新登入後繼續。", true);
@@ -27056,12 +27097,12 @@ ${adminNote}
       void initializeAdminPage();
     </script>
     <script src="./blackcat-pdf-layout.js?v=20261102-short-label-phone-left-v1"></script>
-    <script src="./blackcat-shipping.js?v=20261102-short-label-phone-left-v1"></script>
+    <script src="./blackcat-shipping.js?v=20261128-persistent-login-v1"></script>
     <script src="./blackcat-pdf-timing.js?v=20261019-inline-start-v1"></script>
     <script type="module">
       import { mountOrderBadgeVisibility } from './admin-order-badge.js?v=20261030-visible-order-badge-v1';
       mountOrderBadgeVisibility({canView: () => adminInitialOrdersReady && !adminAuthBlocksDataLoad &&
-        !adminOrderReadMeta.snapshotStale && !!sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) &&
+        !adminOrderReadMeta.snapshotStale && !!(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) &&
         document.getElementById('adminAuthOverlay')?.classList.contains('hidden') === true});
     </script>
     <script type="module">
@@ -27073,11 +27114,11 @@ ${adminNote}
         onClose: () => openAdminSettings(),
         requireLogin() {
           document.getElementById('admin-settings-page-section').hidden = true;
-          sessionStorage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+          (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
           showAdminAuthOverlay('登入已過期，請重新登入後查看訂單。', true);
         },
         async api(operation, data) {
-          const token = sessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || '';
+          const token = (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || '';
           if (!token) return { ok: false, error: 'ADMIN_SESSION_REQUIRED' };
           const response = await fetchWithTimeout(GAS_ORDERS_API_URL, {
             method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
