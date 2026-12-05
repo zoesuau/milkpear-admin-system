@@ -15,7 +15,7 @@
     <link rel="preload" as="script" href="./admin-mutation-recovery.js?v=20261019-label-fields-v1" />
     <link rel="preload" as="script" href="./admin-early-startup.js?v=20261129-v1" />
     <link rel="preload" as="script" href="./admin-session-storage.js?v=20261128-explicit-signout-v1" />
-    <link rel="preload" as="script" href="./admin-app.8346a114290af69c.js" />
+    <link rel="preload" as="script" href="./admin-app.seasonal-shipping-20261205.js" />
     <link rel="preload" as="style" href="./admin-style.171bf1ef82195409.css" />
     <script src="./customer-config.js?v=20261027-settings-spacing-production-v2"></script>
     <script src="./admin-session-storage.js?v=20261128-explicit-signout-v1"></script>
@@ -50,7 +50,15 @@
 .admin-push-dialog::backdrop{background:#13261dc0}.admin-push-dialog h2{margin-top:0;font-size:22px}.admin-push-dialog h3{font-size:18px;margin-bottom:8px}.admin-push-dialog input{box-sizing:border-box;display:block;width:100%;margin:8px 0 16px;padding:12px;border:1px solid #8da396;border-radius:8px;font:inherit}.push-actions{display:flex;gap:10px;flex-wrap:wrap}.admin-push-dialog button{border:1px solid #758f80;border-radius:8px;background:#f1f6f2;color:#193d2c;min-height:44px;padding:8px 14px;font:inherit;cursor:pointer}.admin-push-dialog [data-enable]{background:#20573d;color:white}.admin-push-dialog button:disabled{opacity:.5;cursor:default}.push-hint{font-size:14px;color:#56665d}.push-warning{color:#963b17;background:#fff4e9;padding:8px;border-radius:6px}.admin-push-dialog ul{padding-left:20px}.admin-push-dialog li{margin:8px 0;font-size:14px;overflow-wrap:anywhere}.admin-push-dialog [data-message]{min-height:1.6em;font-weight:600}.admin-push-dialog button:focus-visible,.admin-push-dialog input:focus-visible{outline:3px solid #287cd1;outline-offset:2px}
 
     </style>
-  </head>
+  <style>
+#shipping-settings-pane { max-width: 48rem; margin: 0 auto; padding: 16px; }
+#shipping-settings-pane fieldset { border: 1px solid #d2ddd5; border-radius: 10px; padding: 12px; }
+.shipping-rates { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 12px; }
+.shipping-rates label { display: grid; gap: 5px; }
+.shipping-rates [hidden] { display: none; }
+.shipping-rates .form-control { width: 100%; box-sizing: border-box; }
+#shipping-estimate { font-weight: 700; }
+</style></head>
 
   <body>
     <div class="admin-auth-overlay" id="adminAuthOverlay" aria-live="polite">
@@ -533,8 +541,27 @@
         <button type="button" class="admin-settings-item" onclick="openAdminSettings('records')"><strong>系統處理紀錄</strong><span>查看登入、載入時間與操作紀錄</span></button>
         <div class="admin-settings-item admin-settings-push-item"><div id="adminSettingsPushEntry"><span id="adminSettingsPushLoading">手機通知載入中…</span></div><span>管理這台手機的新訂單提醒</span></div>
         <button type="button" class="admin-settings-item" onclick="openAdminSettings('banner')"><strong>前台廣告圖</strong><span>更新客戶下單頁的廣告圖片</span></button>
+        <button type="button" class="admin-settings-item" onclick="openAdminSettings('shipping')"><strong>運費設定</strong><span>查看牛奶梨與日本蜜柑的費率與試算</span></button>
         <button type="button" id="adminSignOutButton" class="admin-settings-item" onclick="signOutAdminBrowser()"><strong>登出此瀏覽器</strong><span>清除保存的登入，下次開啟時重新登入</span></button>
       </div>
+<section id="shipping-settings-pane" class="product-banner-admin" data-admin-settings-pane="shipping" hidden>
+  <p>費率適用於使用此方案的商品，同一地址合併計算。</p>
+  <form id="shipping-settings-form">
+    <label>運費方案 <select class="form-control" id="shipping-profile"><option value="pear">牛奶梨</option><option value="mikan" selected>日本蜜柑</option></select></label>
+    <p id="shipping-description"></p>
+    <fieldset><legend>運費（元）</legend><div class="shipping-rates" id="shipping-rates"></div></fieldset>
+    <p>貨到付款每筆另加 $30。</p>
+    <h3>運費試算</h3>
+    <div class="shipping-rates">
+      <label><span id="shipping-five-label">五斤盒數</span><input class="form-control" type="number" id="shipping-five" min="0" max="999" step="1" value="4" required></label>
+      <label id="shipping-ten-field">十斤盒數<input class="form-control" type="number" id="shipping-ten" min="0" max="999" step="1" value="0" required></label>
+      <label>寄送區域<select class="form-control" id="shipping-region"><option value="main">本島</option><option value="island">離島</option></select></label>
+    </div>
+    <p><output id="shipping-estimate" aria-live="polite"></output></p>
+    <button type="button" id="shipping-save" disabled onclick="saveAdminShippingSettings()">儲存運費設定</button>
+    <p id="shipping-save-status" role="status"></p>
+  </form>
+</section>
     <section id="system-records-page-section" data-admin-settings-pane="records" aria-labelledby="adminSettingsTitle" hidden><div id="adminOperationRecords"><div class="order-records-content"><p id="adminStartupSummary" aria-live="polite" style="white-space:pre-line;overflow-wrap:anywhere">正在確認本次完整載入時間…</p>        <details id="adminCreateTiming" class="hidden">
           <summary>查看建單耗時</summary>
           <div id="adminCreateTimingText" style="overflow-wrap:anywhere"></div>
@@ -1802,7 +1829,7 @@
       </div>
     </div>
 
-    <script src="./admin-app.8346a114290af69c.js"></script>
+    <script src="./admin-app.seasonal-shipping-20261205.js"></script>
     <script src="./blackcat-pdf-layout.js?v=20261102-short-label-phone-left-v1"></script>
     <script src="./blackcat-shipping.js?v=20261128-explicit-signout-v1"></script>
     <script src="./blackcat-pdf-timing.js?v=20261019-inline-start-v1"></script>
@@ -1837,5 +1864,8 @@
       document.getElementById('adminSettingsPushLoading')?.remove();
       adminPushControls.button.setAttribute('aria-label', '手機通知');
     </script>
-  </body>
+  <script src="./seasonal-shipping.js"></script>
+<script src="./shipping-settings.js"></script>
+<script src="./shipping-settings-admin.js"></script>
+</body>
 </html>
