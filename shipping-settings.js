@@ -10,7 +10,7 @@
       full: { label: "每滿一箱", main: 0, island: 400 },
     },
     mikan: {
-      description: "同一地址合併計算。十斤 1 盒等同五斤 2 盒，每滿五斤等量 6 盒算一箱。",
+      description: "同一地址合併計算。十斤 1 盒等同五斤 2 盒，30 斤 1 箱等同五斤 6 盒。",
       groupSize: 6,
       tiers: [
         { label: "1～2 盒", max: 2, main: 150, island: 300 },
@@ -24,6 +24,7 @@
   const selector = document.getElementById("shipping-profile");
   const five = document.getElementById("shipping-five");
   const ten = document.getElementById("shipping-ten");
+  const thirty = document.getElementById("shipping-thirty");
   const drafts = new Map();
   let baseRates = defaultSeasonalShippingRates();
 
@@ -34,6 +35,8 @@
     document.getElementById("shipping-five-label").textContent = mikan ? "五斤盒數" : "一般禮盒盒數";
     document.getElementById("shipping-ten-field").hidden = !mikan;
     ten.disabled = !mikan;
+    document.getElementById("shipping-thirty-field").hidden = !mikan;
+    thirty.disabled = !mikan;
     document.getElementById("shipping-rates").innerHTML = [...profile.tiers, profile.full].map((rate, index) =>
       [["本島", "main"], ["離島", "island"]].map(([region, key]) => {
         const name = `${key}-${index}`;
@@ -51,7 +54,7 @@
       return;
     }
     const profile = profiles[selector.value];
-    const equivalent = five.valueAsNumber + (ten.disabled ? 0 : ten.valueAsNumber * 2);
+    const equivalent = five.valueAsNumber + (ten.disabled ? 0 : ten.valueAsNumber * 2 + thirty.valueAsNumber * 6);
     const full = Math.floor(equivalent / profile.groupSize);
     const remainder = equivalent % profile.groupSize;
     const region = document.getElementById("shipping-region").value;

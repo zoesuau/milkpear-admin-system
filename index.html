@@ -15,7 +15,7 @@
     <link rel="preload" as="script" href="./admin-mutation-recovery.js?v=20261019-label-fields-v1" />
     <link rel="preload" as="script" href="./admin-early-startup.js?v=20261129-v1" />
     <link rel="preload" as="script" href="./admin-session-storage.js?v=20261128-explicit-signout-v1" />
-    <link rel="preload" as="script" href="./admin-app.seasonal-shipping-20261205.js" />
+    <link rel="preload" as="script" href="./admin-app.mikan30-20261206.js" />
     <link rel="preload" as="style" href="./admin-style.171bf1ef82195409.css" />
     <script src="./customer-config.js?v=20261027-settings-spacing-production-v2"></script>
     <script src="./admin-session-storage.js?v=20261128-explicit-signout-v1"></script>
@@ -555,6 +555,7 @@
     <div class="shipping-rates">
       <label><span id="shipping-five-label">五斤盒數</span><input class="form-control" type="number" id="shipping-five" min="0" max="999" step="1" value="4" required></label>
       <label id="shipping-ten-field">十斤盒數<input class="form-control" type="number" id="shipping-ten" min="0" max="999" step="1" value="0" required></label>
+      <label id="shipping-thirty-field">30 斤箱數<input class="form-control" type="number" id="shipping-thirty" min="0" max="999" step="1" value="0" required></label>
       <label>寄送區域<select class="form-control" id="shipping-region"><option value="main">本島</option><option value="island">離島</option></select></label>
     </div>
     <p><output id="shipping-estimate" aria-live="polite"></output></p>
@@ -1829,7 +1830,8 @@
       </div>
     </div>
 
-    <script src="./admin-app.seasonal-shipping-20261205.js"></script>
+    <script src="./seasonal-shipping.js?v=20261206-mikan30"></script>
+    <script src="./admin-app.mikan30-20261206.js"></script>
     <script src="./blackcat-pdf-layout.js?v=20261102-short-label-phone-left-v1"></script>
     <script src="./blackcat-shipping.js?v=20261128-explicit-signout-v1"></script>
     <script src="./blackcat-pdf-timing.js?v=20261019-inline-start-v1"></script>
@@ -1864,8 +1866,7 @@
       document.getElementById('adminSettingsPushLoading')?.remove();
       adminPushControls.button.setAttribute('aria-label', '手機通知');
     </script>
-  <script src="./seasonal-shipping.js"></script>
-<script src="./shipping-settings.js"></script>
+<script src="./shipping-settings.js?v=20261206-mikan30"></script>
 <script src="./shipping-settings-admin.js"></script>
 </body>
 </html>
