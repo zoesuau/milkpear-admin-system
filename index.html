@@ -15,7 +15,7 @@
     <link rel="preload" as="script" href="./admin-mutation-recovery.js?v=20261019-label-fields-v1" />
     <link rel="preload" as="script" href="./admin-early-startup.js?v=20261129-v1" />
     <link rel="preload" as="script" href="./admin-session-storage.js?v=20261128-explicit-signout-v1" />
-    <link rel="preload" as="script" href="./admin-app.mikan-packaging-20261206.js" />
+    <link rel="preload" as="script" href="./admin-app.variants-20261211.js" />
     <link rel="preload" as="style" href="./admin-style.171bf1ef82195409.css" />
     <script src="./customer-config.js?v=20261027-settings-spacing-production-v2"></script>
     <script src="./admin-session-storage.js?v=20261128-explicit-signout-v1"></script>
@@ -1139,7 +1139,8 @@
         <form onsubmit="event.preventDefault();saveProductGroup()" style="display:contents">
           <div class="modal-body">
             <label for="productGroupName">群組名稱</label><input id="productGroupName" class="form-control" maxlength="40" required placeholder="請輸入群組名稱">
-            <label for="productGroupSpecs">包裝規格</label><textarea id="productGroupSpecs" class="form-control" rows="4" placeholder="每行一項規格；尚未確定可留空"></textarea>
+            <label for="groupProfile">庫存與運費方案</label><select id="groupProfile" class="form-control" onchange="document.getElementById('groupManualSettings').hidden=!!this.value"><option value="">自訂規格與運費</option><option value="mikan">日本蜜柑・按款式管理盒數</option><option value="pear">牛奶梨・按級別共用顆數</option><option value="legacyPear">蔗香梨・按級別共用顆數</option></select>
+            <div id="groupManualSettings"><label for="productGroupSpecs">包裝規格</label><textarea id="productGroupSpecs" class="form-control" rows="4" placeholder="每行一項規格；尚未確定可留空"></textarea>
             <p class="product-inventory-hint">之後可新增或修改規格；已被商品使用的規格需保留。商品選取規格後，庫存仍以盒數管理。</p>
             <label><input id="groupShippingEnabled" type="checkbox" onchange="toggleGroupShippingFields()"> 設定自訂運費</label>
             <p class="product-inventory-hint">同群組所有包裝規格共用此規則。未設定完成前，商品可先以停售儲存。</p>
@@ -1151,7 +1152,7 @@
               <p class="product-inventory-hint">離島未設定完整時，結帳會提示尚未提供離島運費，不會套用本島免運。</p>
               <div id="groupFeeRows"></div>
             </div>
-            <p class="product-inventory-hint">儲存後同步套用群組內商品。已成立訂單不會自動重新計價。</p>
+            </div><p class="product-inventory-hint">儲存後同步套用群組內商品。已成立訂單不會自動重新計價。</p>
             <div id="productGroupFeedback" class="product-management-feedback" role="status" aria-live="polite"></div>
           </div>
           <div class="modal-footer"><button type="button" class="btn btn-modal-cancel" onclick="closeProductGroupModal()">取消</button><button id="productGroupSubmit" type="submit" class="btn btn-modal-submit">建立群組</button></div>
@@ -1830,8 +1831,10 @@
       </div>
     </div>
 
-    <script src="./seasonal-shipping.js?v=20261206-mikan30"></script>
-    <script src="./admin-app.mikan-packaging-20261206.js"></script>
+    <script src="./seasonal-shipping.js?v=20261211-variants"></script>
+    <link rel="stylesheet" href="./variant-editor-20261211.css">
+    <script src="./variant-editor-20261211.js"></script>
+    <script src="./admin-app.variants-20261211.js"></script>
     <script src="./blackcat-pdf-layout.js?v=20261102-short-label-phone-left-v1"></script>
     <script src="./blackcat-shipping.js?v=20261128-explicit-signout-v1"></script>
     <script src="./blackcat-pdf-timing.js?v=20261019-inline-start-v1"></script>

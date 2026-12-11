@@ -1,0 +1,19 @@
+#variantDialog{width:min(680px,calc(100% - 24px));max-height:90dvh;padding:0;border:1px solid #d4dfd5;border-radius:14px;background:#fffdf8;color:#28372c}
+#variantDialog::backdrop{background:#172b2099}
+#variantDialog form{padding:clamp(14px,3vw,26px);font:inherit}
+#variantDialog header,#variantDialog footer,#variantDialog .vf-photo{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#variantDialog header{justify-content:space-between}#variantDialog footer{justify-content:flex-end}
+#variantDialog h2,#variantDialog h3{font-size:1.2rem;margin:12px 0}
+#variantDialog .vf-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#variantDialog fieldset{background:#f2f5ed;border:1px solid #d4dfd5;min-width:0;margin:14px 0;padding:14px;border-radius:10px}
+#variantDialog legend{font-weight:bold;padding:0 6px}
+#variantDialog label{display:grid;gap:4px;font-weight:600}
+#variantDialog input,#variantDialog select,#variantDialog button{font:inherit;max-width:100%;min-width:0}
+#variantDialog input,#variantDialog select{padding:8px;border:1px solid #b8c7bc;border-radius:6px;width:100%}
+#variantDialog button{border:1px solid #b8c7bc;background:white;color:#315c46;border-radius:7px;padding:8px 12px;cursor:pointer}
+#variantDialog .primary{background:#315c46;color:white}
+#variantDialog .vf-photo{margin:8px 0 16px}#variantDialog .vf-photo label{flex:1;min-width:120px}
+#variantDialog .vf-photo img{width:76px;height:76px;object-fit:cover;border-radius:6px}
+#variantDialog .vf-check{display:flex;align-items:center;margin:10px 0}#variantDialog .vf-check input{width:auto}
+#variantDialog [role=alert]{color:#8b3123}
+@media(max-width:480px){#variantDialog .vf-grid{grid-template-columns:1fr}}
