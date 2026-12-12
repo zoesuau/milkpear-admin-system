@@ -17,3 +17,8 @@
 #variantDialog .vf-check{display:flex;align-items:center;margin:10px 0}#variantDialog .vf-check input{width:auto}
 #variantDialog [role=alert]{color:#8b3123}
 @media(max-width:480px){#variantDialog .vf-grid{grid-template-columns:1fr}}
+
+#variantDialog .vf-picker{position:relative;display:inline-block;justify-self:start;padding:6px 12px;border:1px solid #b8c7bc;border-radius:7px;background:white;color:#315c46;cursor:pointer;overflow:hidden}
+#variantDialog .vf-picker input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#variantDialog .vf-picker:focus-within{outline:2px solid #315c46;outline-offset:2px}
+#variantDialog .vf-photo small{overflow-wrap:anywhere}

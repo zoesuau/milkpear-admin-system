@@ -71,16 +71,47 @@ function openVariantEditor(productId, initial = {}) {
   const select=(label,key,choices,val,lock=false)=>`<label>${label}<select data-key="${key}" required ${lock?'disabled':''}>${options(choices,val)}</select></label>`;
   const statuses=['停售','上架','僅後台販售','後台販售，允許超賣'];
   let dirty=false,busy=false;
-  function photo(src,parent) {
-    const image=src || (!parent && d.cover);
-    return `<div class="vf-photo">${image?`<img src="${E(image)}" alt="${parent?'主照片':'款式照片'}">`:''}<label>${parent?'商品主照片':src?'款式照片':'款式照片（沿用主照片）'}<input data-upload type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>${src?`<button type="button" data-act="clear">${parent?'移除':'改用主照片'}</button>`:''}</div>`;
+  const pendingPhotos = new Map();
+  const photoErrors = new Map();
+  function discardPendingPhoto(target) {
+    const pending = pendingPhotos.get(target);
+    if (pending) URL.revokeObjectURL(pending.preview);
+    pendingPhotos.delete(target);
+    photoErrors.delete(target);
+  }
+  function photo(target) {
+    const parent = target === d;
+    const pending = pendingPhotos.get(target);
+    const own = pending?.preview || (parent ? d.cover : target.image);
+    const src = own || (!parent && (pendingPhotos.get(d)?.preview || d.cover));
+    const label = parent ? '商品主照片' : own ? '款式照片' : '款式照片（沿用主照片）';
+    return `<div class="vf-photo">${src ? `<img src="${E(src)}" alt="${parent?'主照片':'款式照片'}">` : ''}
+      <label>${label}<span class="vf-picker">選擇照片<input aria-label="${label}" title="選擇照片" data-upload type="file" accept="image/jpeg,image/png,image/webp,image/gif"></span>
+      ${photoErrors.has(target) ? `<small role="alert">${E(photoErrors.get(target))}</small><button type="button" data-act="discard-file">取消這次選檔</button>` : ''}
+      ${pending ? `<small>已選擇 ${E(pending.file.name)}，待儲存</small>` : ''}</label>
+      ${own ? `<button type="button" data-act="clear">${parent?'移除':'改用主照片'}</button>` : ''}</div>`;
+  }
+  async function uploadedPhoto(target, previous, token) {
+    const pending = pendingPhotos.get(target);
+    if (!pending) return previous;
+    if (pending.url) return pending.url;
+    const file = pending.file;
+    error.textContent = '正在上傳「'+file.name+'」…';
+    const body = {action:'adminUploadProductImage',adminSessionToken:token,fileName:file.name,
+      mimeType:file.type,base64Data:await readFileAsBase64(file)};
+    const res = await fetchWithTimeout(GAS_ORDERS_API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)},60000,true);
+    const result = await res.json();
+    if (result?.error === 'ADMIN_SESSION_REQUIRED') throw Error('登入已過期，請重新登入後再儲存。');
+    if (!res.ok || !result?.ok || result.action !== body.action || !/^https:\/\//.test(result.imageUrl)) throw Error('照片上傳失敗，已保留選取的檔案，請再按「儲存商品」。');
+    pending.url = result.imageUrl;
+    return pending.url;
   }
   function renderRow(v,i) {
     const original=rows.find(p=>p.id===v.id);
     const manual=!variantProfile(d.variety);
     const rules=isCitrus() && d.count==='30斤'?['full_1']:['standard_3','half_6'];
     const names={full_1:'一箱免運',standard_3:'三盒免運',half_6:'六盒免運'};
-    return `<fieldset data-row="${i}"><legend>${E(v.name || '新款式')}</legend>${photo(v.image,false)}<div class="vf-grid">
+    return `<fieldset data-row="${i}"><legend>${E(v.name || '新款式')}</legend>${photo(v)}<div class="vf-grid">
       ${input('款式名稱','name',v.name,'required maxlength="40"')}
       ${input('款式售價（元）','price',v.price,'type="number" min="1" step="1" placeholder="沿用基本售價"')}
       ${select('販售狀態','status',statuses,v.status)}
@@ -92,7 +123,7 @@ function openVariantEditor(productId, initial = {}) {
   }
   function render() {
     form.querySelector('h2').textContent=existing?'編輯商品':'新增商品';
-    fields.innerHTML=`${photo(d.cover,true)}<div class="vf-grid">
+    fields.innerHTML=`${photo(d)}<div class="vf-grid">
       ${select('商品群組','variety',getAdminProductGroupNames(),d.variety,!!existing)}
       ${input('基本售價（元）','basePrice',d.basePrice,'required type="number" step="1" min="1"')}
       ${isPear()?input('級別','grade',d.grade,'required maxlength="40" '+(existing?'disabled':''))+
@@ -104,7 +135,7 @@ function openVariantEditor(productId, initial = {}) {
   }
   const rowIndex=node=>node.closest('[data-row]')?.dataset.row;
   function close(){dialog.close();dialog.remove();}
-  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  dialog.addEventListener('close',()=>{pendingPhotos.forEach((_,target)=>discardPendingPhoto(target));dialog.remove();},{once:true});
   dialog.addEventListener('cancel',e=>{if(busy || (dirty && !confirm('放棄尚未儲存的修改？')))e.preventDefault();});
   fields.addEventListener('input',e=>{
     const node=e.target,key=node.dataset.key;
@@ -119,21 +150,19 @@ function openVariantEditor(productId, initial = {}) {
       d.variants.forEach(v=>v.rule=defaultRule());render();
     }
   });
-  fields.addEventListener('change',async e=>{
-    const file=e.target.files?.[0];
-    if(!file || !e.target.hasAttribute('data-upload'))return;
-    const target=d.variants[rowIndex(e.target)] || d;
-    busy=true;form.inert=true;
-    try {
-      if(file.size>5*1024*1024 || !['image/png','image/jpeg','image/webp','image/gif'].includes(file.type))throw Error('請選擇 5 MB 以內的 JPG、PNG、WEBP 或 GIF。');
-      const token=(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
-      if(!token)throw Error('登入已過期，請重新登入。');
-      const body={action:'adminUploadProductImage',adminSessionToken:token,fileName:file.name,mimeType:file.type,base64Data:await readFileAsBase64(file)};
-      const res=await fetch(GAS_ORDERS_API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});
-      const result=await res.json();
-      if(!res.ok || !result.ok || result.action!==body.action || !/^https:\/\//.test(result.imageUrl))throw Error('照片上傳失敗，請重新選擇。');
-      target[target===d?'cover':'image']=result.imageUrl;dirty=true;error.textContent='';render();
-    } catch(err){error.textContent=err.message;} finally {busy=false;form.inert=false;}
+  fields.addEventListener('change',e=>{
+    const node = e.target;
+    const file = node.files?.[0];
+    if (!file || !node.hasAttribute('data-upload')) return;
+    const target = d.variants[rowIndex(node)] || d;
+    if (!file.size || file.size > 5*1024*1024 || !['image/png','image/jpeg','image/webp','image/gif'].includes(file.type)) {
+      photoErrors.set(target,'「'+file.name+'」無法使用，請選擇 5 MB 以內的 JPG、PNG、WEBP 或 GIF。');
+      dirty=true;render();
+      return;
+    }
+    discardPendingPhoto(target);
+    pendingPhotos.set(target,{file,preview:URL.createObjectURL(file)});
+    dirty=true;error.textContent='';render();
   });
   form.addEventListener('click',e=>{
     const action=e.target.closest('button')?.dataset.act;
@@ -144,21 +173,30 @@ function openVariantEditor(productId, initial = {}) {
       if(dirty){error.textContent='請先儲存商品，再開啟庫存或訂單統計。';return;}
       close();if(action==='stats')openProductOperationsModal(v.id);else openProductInventoryAdjustmentModal(v.id,action==='reconcile'?'reconcile':'');return;
     }
+    if(action==='discard-file')photoErrors.delete(v || d);
     if(action==='add')d.variants.push(newVariant());
-    if(action==='remove')d.variants.splice(Number(i),1);
-    if(action==='clear'){if(v)v.image='';else d.cover='';}
+    if(action==='remove'){discardPendingPhoto(v);d.variants.splice(Number(i),1);}
+    if(action==='clear'){discardPendingPhoto(v || d);if(v)v.image='';else d.cover='';}
     dirty=true;render();
     if(action==='add')fields.querySelectorAll('[data-key=name]')[d.variants.length-1].focus();
   });
   form.addEventListener('submit',async e=>{
     e.preventDefault();if(busy)return;
+    if (photoErrors.size) {error.textContent='請重新選擇照片，或取消無法使用的檔案後再儲存。';return;}
     const names=d.variants.map(v=>v.name.trim().normalize('NFKC').toLowerCase());
     if (new Set(names).size!==names.length){error.textContent='同商品的款式名稱不可重複。';return;}
     if (!existing && adminProductCatalog.some(p=>variantKey(p)===variantKey(d))) {error.textContent='此規格已有商品，請從原商品新增款式。';return;}
     busy=true;form.inert=true;
     try {
-      if(await saveProductManagementPayload({variantFamily:d,catalogVersion:openingVersion})){close();return;}
+      const token=(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+      if (!token) throw Error('登入已過期，請重新登入後再儲存。');
+      const family={...d,cover:await uploadedPhoto(d,d.cover,token),variants:[]};
+      for (const v of d.variants) family.variants.push({...v,image:await uploadedPhoto(v,v.image,token)});
+      error.textContent='正在儲存商品…';
+      if(await saveProductManagementPayload({variantFamily:family,catalogVersion:openingVersion})){close();return;}
       error.textContent=document.querySelector('#productManagementFeedback')?.textContent || '尚未確認儲存。請重新讀取商品後核對。';
+    } catch (err) {
+      error.textContent=err?.message?.includes('請') ? err.message : '儲存未完成，照片與編輯內容已保留，請再試一次。';
     } finally {busy=false;form.inert=false;}
   });
   render();dialog.showModal();
