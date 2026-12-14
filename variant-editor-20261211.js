@@ -22,7 +22,7 @@ function renderVariantCard(rows) {
   const p = rows[0], base = variantBase(rows);
   const labels = rows.map(v => (v.productSeries || '禮盒版')+'・'+v.status).join(' ／ ');
   return `<article class="product-admin-card" data-product-id="${escapeHtml(p.id)}" data-variants="${escapeHtml(JSON.stringify(rows.map(v=>v.id)))}"><button type="button" class="product-row-button product-edit-mini-btn" onclick="openVariantEditor(this.closest('article').dataset.productId)">
-    ${renderProductThumbnail(base.cover)}<span class="product-row-identity"><strong>${escapeHtml(p.count)}・${escapeHtml(p.category)}</strong><small>${escapeHtml(labels)}</small></span><span class="product-admin-price">$${Number(base.basePrice).toLocaleString('zh-TW')}</span>${productUiIcon('angle-right')}</button></article>`;
+    ${renderProductThumbnail(base.cover)}<span class="product-row-identity"><strong>${escapeHtml((p.variety === '日本蜜柑' ? p.variety : '') + p.count)}・${escapeHtml(p.category)}</strong><small>${escapeHtml(labels)}</small></span><span class="product-admin-price">$${Number(base.basePrice).toLocaleString('zh-TW')}</span>${productUiIcon('angle-right')}</button></article>`;
 }
 async function changeVariantGroup(name,mode) {
   if (productUiHasDraft() || readPendingProductSave()) return;
