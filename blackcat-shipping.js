@@ -143,6 +143,7 @@
       if (byId("blackcatRetryHandoff")) byId("blackcatRetryHandoff").onclick = () => confirmHandoff(view.batch);
       if (byId("blackcatHandoff")) byId("blackcatHandoff").hidden = true;
       const retry = view.pdfRetry;
+      if (retryMode === "open") byId("blackcatRetryPdf").textContent = "開啟原 PDF";
       byId("blackcatRetryPdf").onclick = () => {
         if (view.busy || downloadFlights.size || view.batch?.batchId !== retry.batchId || (!view.batch.pdfReady && retry.mode !== "process")) return;
         if (retry.mode === "process") return resumeBatch(retry.batchId);
@@ -155,6 +156,29 @@
   }
   function pdfFailure(mode, blocked = false, responseFailure = false) {
     feedback(`單號已保留，不會重新取號。${blocked ? "瀏覽器未能開啟 PDF 分頁，請先允許開啟分頁。" : responseFailure ? "這次沒有收到完整的 PDF 下載回覆，請按「再試一次」。" : "這次未能完成取得 PDF，請直接重試。"}\n不需要重新勾選訂單或補印。`, true, mode);
+    if (view.printSessionValid && !byId("blackcatModal").classList.contains("open")) {
+      const notice = document.createElement("div"), retry = byId("blackcatRetryPdf");
+      const sessionValid = view.printSessionValid, batchId = view.batch?.batchId;
+      notice.id = "blackcatPrintNotice";
+      notice.setAttribute("role", "alert");
+      notice.style.cssText = "position:fixed;z-index:10000;bottom:20px;left:50%;transform:translateX(-50%);width:min(420px,90vw);box-sizing:border-box;background:#fff1f0;color:#78261e;padding:16px;border:1px solid #c0392b;border-radius:12px";
+      notice.textContent = "PDF 未自動開啟，單號已保留。請勿補印。";
+      const button = document.createElement("button");
+      button.textContent = retry.textContent;
+      button.style.cssText = "padding:10px;margin-top:8px;background:#345f49;color:white;border:0;border-radius:8px";
+      button.onclick = () => {
+        if (view.busy || downloadFlights.size || retry.disabled || !retry.isConnected) return;
+        notice.remove();
+        if (!sessionValid() || pending()?.batchId !== batchId) return;
+        previousFocus = document.activeElement;
+        byId("blackcatModal").classList.add("open"); document.body.style.overflow = "hidden";
+        retry.click();
+      };
+      const dismiss = document.createElement("button");
+      dismiss.textContent = "稍後處理"; dismiss.onclick = () => notice.remove();
+      dismiss.style.marginLeft = "12px";
+      notice.append(document.createElement("br"), button, dismiss); document.body.appendChild(notice);
+    }
   }
   function accessProblem(code) {
     if (code === "SHIPPING_READ_SERVICE_NOT_READY")
@@ -305,7 +329,7 @@
       issuedDialog.close();
     };
     issuedDialog.onclose = () => { issuedSelection?.node?.focus(); issuedSelection = null; };
-    byId("blackcatClose").onclick = close;
+    byId("blackcatClose").onclick = () => close("button");
     byId("blackcatSubmit").onclick = () => submit();
     byId("blackcatReload").onclick = () => loadCandidates(true);
     byId("blackcatPrevPage").onclick = () => changePage((view.pageIndex || 0) - 1);
@@ -324,7 +348,7 @@
     };
     document.addEventListener("keydown", (event) => {
       if (issuedDialog.open || byId("blackcatImportDialog")?.open) return;
-      if (event.key === "Escape" && modal.classList.contains("open")) { event.preventDefault(); close(); }
+      if (event.key === "Escape" && modal.classList.contains("open")) { event.preventDefault(); close("escape"); }
     });
     modal.addEventListener("keydown", (event) => {
       if (event.key === "Tab") {
@@ -335,21 +359,38 @@
       }
     });
   }
-  function close() {
-    view.epoch += 1;
+  function close(reason = "login") {
+    // Only a live print owns the waiting tab. Ordinary reads still expire on close.
+    if (view.printSessionValid) printStep("hide_" + reason);
+    else view.epoch += 1;
     byId("blackcatModal").classList.remove("open");
     document.body.style.overflow = "";
     previousFocus?.focus();
   }
   async function open() {
     if (window.ORDER_SYSTEM_CONFIG?.features?.blackcatDirectShipping !== true) { setEzcatExportFeedback("宅配單功能尚未開放，請繼續使用原本的 CSV 匯出。", true); return; }
+    byId("blackcatPrintNotice")?.remove();
+    if (view.printSessionValid) {
+      if (!view.printSessionValid()) return;
+      printStep("return_to_print");
+      previousFocus = document.activeElement;
+      byId("blackcatModal").classList.add("open"); document.body.style.overflow = "hidden"; byId("blackcatClose").focus();
+      return;
+    }
     const { startDate, endDate } = getShippingManifestDateRange();
     if (!startDate || startDate !== endDate) { setEzcatExportFeedback("黑貓建單請先選擇單一出貨日期。", true); return; }
     mount(); previousFocus = document.activeElement; view.epoch += 1; view.date = startDate; view.busy = false; view.loading = false;
     byId("blackcatRecover").disabled = false;
     byId("blackcatModal").classList.add("open"); document.body.style.overflow = "hidden"; byId("blackcatClose").focus();
     await loadCandidates();
-    try { if (pending() && !view.accessIssue) { byId("blackcatRecover").hidden = false; feedback("剛才的宅配單還沒完成。請按「繼續剛才的列印」，已取得的單號不會變，不用重新勾選。"); byId("blackcatSubmit").disabled = true; } }
+    try {
+      const work = pending();
+      if (!work || view.accessIssue) return;
+      const ready = work.batchId && work.downloadPending && view.batches.some(b => b.batchId === work.batchId && b.pdfReady && b.state === "ready");
+      byId("blackcatRecover").hidden = false;
+      feedback(ready ? "宅配單已建好，上次未完成開啟。請按「繼續剛才的列印」取得原 PDF，不用補印。" : "剛才的宅配單還沒完成。請按「繼續剛才的列印」，已取得的單號不會變，不用重新勾選。");
+      byId("blackcatSubmit").disabled = true;
+    }
     catch (e) { feedback(explain(e.message), true); byId("blackcatSubmit").disabled = true; }
   }
   async function loadCandidates(preserveSelection = false, targetOrderNo = "") {
@@ -800,8 +841,14 @@
   async function recover() {
     if (view.busy) return;
     const epoch = ++view.epoch; view.busy = true; byId("blackcatSubmit").disabled = true; byId("blackcatRecover").disabled = true; updateSummary();
+    let requestKey;
     try {
       let work = pending(); if (!work) return;
+      if (!work.handoff && !work.resolution) {
+        const session = token();
+        view.printSessionValid = () => !!session && session === token();
+        printStep(work.batchId ? "resume" : "create");
+      }
       let result;
       if (work.handoff) {
         feedback("正在改用 ezcat，請稍候。重按只會確認同一次轉交，不會重新取號。");
@@ -814,16 +861,22 @@
         work = { batchId: work.batchId }; pending(work);
       }
       if (!work.batchId) {
-        feedback("正在處理本次訂單，請稍候。重按不會重新取號；可以關閉視窗，回來查詢本次結果。");
+        feedback("正在處理本次訂單。可收起清單，請保留後台和宅配單分頁，完成後會自動開啟 PDF。");
         // Persist delivery intent with the stable creation key before this
         // combined request. Even a lost ready reply resumes the same PDF.
         work = { ...work, downloadPending: true }; pending(work);
+        requestKey = work.body.requestKey;
         const response = await api("adminCreateBlackCatBatch", { ...work.body, processNow: true });
+        if (pending()?.body?.requestKey !== requestKey) { printStep("request_changed"); return; }
+        if (!response.batch?.batchId) throw new Error("BLACKCAT_NETWORK_UNCONFIRMED");
+        printStep(response.pdfBase64 ? "reply_with_pdf" : "reply_without_pdf");
         work = { batchId: response.batch.batchId, downloadPending: true }; pending(work);
         result = response; // The durable creation reply already contains this job.
       }
-      if (epoch !== view.epoch) return;
+      if (epoch !== view.epoch) { printStep("view_changed"); return; }
       if (!result) result = await api("adminReadBlackCatBatch", { batchId: work.batchId });
+      if (view.printSessionValid && !view.printSessionValid()) { printStep("session_changed"); throw new Error("ADMIN_SESSION_REQUIRED"); }
+      if (epoch !== view.epoch || result.batch.batchId !== work.batchId || pending()?.batchId !== work.batchId) { printStep("batch_changed"); return; }
       showBatch(result.batch);
       if (activeStates.includes(result.batch.state) || result.batch.retryable) {
         const beforeProcessUpdatedAt = result.batch.updatedAt;
@@ -842,19 +895,20 @@
           // Read this job only. Never replay processing or create after timeout.
           result = await api("adminReadBlackCatBatch", { batchId: work.batchId });
         }
-        if (epoch !== view.epoch) return;
+        if (epoch !== view.epoch || result.batch.batchId !== work.batchId || pending()?.batchId !== work.batchId) return;
         showBatch(result.batch);
         // A cron worker may already own the lease, or an older backend may not
         // support direct delivery. The existing same-batch recovery remains.
         for (let count = 0; activeStates.includes(result.batch.state) && count < 100 && epoch === view.epoch; count += 1) {
           await new Promise((resolve) => setTimeout(resolve, 2500));
           result = await api("adminReadBlackCatBatch", { batchId: work.batchId });
-          if (epoch !== view.epoch) return;
+          if (epoch !== view.epoch || result.batch.batchId !== work.batchId || pending()?.batchId !== work.batchId) return;
           showBatch(result.batch);
           if (!activeStates.includes(result.batch.state) && (result.batch.state !== "attention" || result.batch.updatedAt !== beforeProcessUpdatedAt)) break;
         }
       }
       if (epoch !== view.epoch) return;
+      if (result.batch.state === "ready" && pending()?.batchId !== work.batchId) { printStep("batch_changed"); return; }
       if (result.pdfBase64 && result.batch.batchId === work.batchId && result.batch.state === "ready" && result.batch.pdfReady) {
         // Server has verified durable tracking + snapshot publication and fresh
         // post-file/post-audit guards. Do not put UI rendering RPCs in this path.
@@ -869,10 +923,12 @@
         } catch (error) { view.batch.pdfReady = false; view.batch.retryable = true; throw manifestRefreshFailure(error); }
       }
       if (epoch !== view.epoch) return;
+      if (result.batch.state === "ready" && pending()?.batchId !== work.batchId) { printStep("batch_changed"); return; }
       if (result.batch.state === "ready" && result.batch.pdfReady && (!result.batch.downloadOfferedAt || work.downloadPending)) await download(result.batch.batchId);
       if (["ready", "rejected", "needs_reprint", "ezcat"].includes(result.batch.state)) pending(null);
     } catch (e) {
-      if (/^BC-[a-f0-9]{32}$/.test(e.batchId || "") && pending()?.body) pending({ batchId: e.batchId, downloadPending: true });
+      if (view.printSessionValid) printStep(e.batchId ? "error_with_batch" : "print_error");
+      if (/^BC-[a-f0-9]{32}$/.test(e.batchId || "") && requestKey && pending()?.body?.requestKey === requestKey) pending({ batchId: e.batchId, downloadPending: true });
       if (epoch !== view.epoch) return;
       if (["BLACKCAT_EZCAT_BUSY", "BLACKCAT_EZCAT_UNKNOWN", "BLACKCAT_EZCAT_SUPERSEDED", "BLACKCAT_ORDER_CHANGED", "REQUEST_INVALID"].includes(e.message) && pending()?.handoff) pending({ batchId: pending().batchId });
       if (e.message === "BLACKCAT_RESOLUTION_CONFLICT" && pending()?.batchId) {
@@ -885,10 +941,11 @@
       const unfinished = pending();
       if ((!unfinished?.batchId && ["BLACKCAT_DATE_INVALID", "BLACKCAT_ORDER_INVALID", "BLACKCAT_ORDER_CHANGED", "BLACKCAT_ORDER_BUSY", "BLACKCAT_REPRINT_REQUIRED", "BLACKCAT_REPRINT_NOT_REQUIRED", "BLACKCAT_PARCEL_LIMIT", "REQUEST_INVALID", "EXISTING_TRACKING_VALUE_INVALID"].includes(e.message)) || ["BLACKCAT_PDF_SUPERSEDED", "BLACKCAT_LABEL_CHANGED"].includes(e.message)) pending(null);
     } finally {
+      view.printSessionValid = null;
       if (epoch === view.epoch) {
+        closePdfPlaceholder();
         view.busy = false; byId("blackcatRecover").disabled = false; byId("blackcatRecover").hidden = !pending();
         updateSummary();
-        closePdfPlaceholder();
       }
     }
   }
@@ -927,8 +984,25 @@
         pdfWindow.opener = null;
         pdfWindow.document.title = "宅配單生成中…";
         pdfWindow.document.body.textContent = "宅配單生成中… 完成後會自動顯示 PDF，請勿重複建單。";
+        const waiting = pdfWindow.document;
+        pdfWindow.setTimeout?.(() => {
+          if (waiting.title !== "宅配單生成中…") return;
+          waiting.title = "請查看宅配單進度";
+          waiting.body.textContent = "等候時間較長。請回出貨後台查看列印進度，若顯示「繼續剛才的列印」請沿用原單，勿重新建單。";
+          printStep("waiting_over_120s");
+        }, 120000);
       }
     } catch (_) { pdfWindow = null; }
+    printStep(pdfWindow ? "tab_created" : "tab_blocked");
+  }
+  // Local, bounded diagnostics. No request, customer, credential or PDF data.
+  function printStep(step) {
+    try {
+      const name = "blackcat-print-steps-v1";
+      const log = JSON.parse(sessionStorage.getItem(name) || "[]");
+      log.push({ at: Date.now(), step });
+      sessionStorage.setItem(name, JSON.stringify(log.slice(-40)));
+    } catch (_) { /* Diagnostics cannot block delivery. */ }
   }
   function manifestRefreshFailure(error) {
     if (error && accessProblem(error.message)) return error;
@@ -971,9 +1045,14 @@
     pdfWindow = null;
   }
   async function preparePdfLayout(result) {
-    return window.BlackCatPdfLayout
-      ? window.BlackCatPdfLayout.prepare(result)
-      : { ...result, phoneLayoutAdjusted: false };
+    const original = { ...result, phoneLayoutAdjusted: false };
+    if (!window.BlackCatPdfLayout) return original;
+    let timer;
+    try {
+      return await Promise.race([window.BlackCatPdfLayout.prepare(result), new Promise(resolve => {
+        timer = setTimeout(() => { printStep("layout_timeout"); resolve(original); }, 12000);
+      })]);
+    } finally { clearTimeout(timer); }
   }
   function pdfLayoutNotice(result) {
     return result.phoneLayoutAdjusted === false
@@ -987,10 +1066,31 @@
     pdfUrls.set(url, batchId);
     let opened = false;
     try {
-      if (pdfWindow && !pdfWindow.closed) { pdfWindow.location.replace(url); opened = true; }
+      if (pdfWindow && !pdfWindow.closed) {
+        const target = pdfWindow, page = target.document;
+        page.title = "開啟宅配單";
+        page.body.textContent = "宅配單已建好。若未自動開啟，請回出貨後台從「最近列印紀錄」開啟原 PDF，勿補印。";
+        // The timer belongs to the waiting document and disappears on navigation.
+        target.setTimeout?.(() => {
+          if (target.closed || target.document !== page) return;
+          printStep("navigation_stalled");
+          const button = page.createElement("button");
+          button.textContent = "開啟原 PDF";
+          button.onclick = () => {
+            if (view.busy || downloadFlights.size || pdfWindow || view.batch?.batchId !== batchId || !view.batch.pdfReady) return;
+            const work = pending();
+            if (work && work.batchId !== batchId) return;
+            pdfWindow = target;
+            reopenPdf(batchId);
+          };
+          page.body.appendChild(button);
+        }, 6000);
+        target.location.replace(url); opened = true;
+      }
     } catch (_) { /* A blocked preview does not invalidate downloaded labels. */ }
-    pdfWindow = null;
+    printStep(opened ? "navigation_requested" : "navigation_failed");
     if (!opened) throw new Error("BLACKCAT_PDF_OPEN_BLOCKED");
+    pdfWindow = null;
     rememberPdfOpened(batchId);
     try {
       if (result.pdfTiming && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function")
@@ -1045,8 +1145,12 @@
       feedback("正在準備宅配單，請稍候。再下載一次也不會換號。");
       try {
         let result = preparedPdf || await api("adminDownloadBlackCatPdf", { batchId });
-        if (preparedPdf && (result.batch?.batchId !== batchId || !result.batch?.pdfReady)) throw new Error("BLACKCAT_PDF_NOT_READY");
+        if (preparedPdf && (result.batch?.batchId !== batchId || !result.batch?.pdfReady || result.batch.state !== "ready" ||
+            result.batch.downloadError || typeof result.pdfBase64 !== "string" || !result.pdfBase64.startsWith("JVBERi0") || result.pdfBase64.length > 14 * 1024 * 1024)) throw new Error("BLACKCAT_PDF_NOT_READY");
         result = await preparePdfLayout(result);
+        if (view.printSessionValid && !view.printSessionValid()) { printStep("session_changed"); throw new Error("ADMIN_SESSION_REQUIRED"); }
+        if (pending()?.batchId !== batchId) { printStep("batch_changed"); throw new Error("BLACKCAT_ORDER_CHANGED"); }
+        printStep("pdf_prepared");
         await downloadEzcatBase64File(result.pdfBase64, result.fileName, "application/pdf");
         openPdf(result, batchId);
         if (pending()?.batchId === batchId) pending(null);
@@ -1065,7 +1169,8 @@
         } else {
           if (byId("blackcatDownloadHelp")) byId("blackcatDownloadHelp").hidden = false;
           const code = e.message === "BLACKCAT_PDF_OPEN_BLOCKED" ? e.message : "BLACKCAT_DOWNLOAD_UNCONFIRMED";
-          pdfFailure("download", e.message === "BLACKCAT_PDF_OPEN_BLOCKED", e.message === "BLACKCAT_PDF_RESPONSE_UNAVAILABLE");
+          const blocked = e.message === "BLACKCAT_PDF_OPEN_BLOCKED";
+          pdfFailure(blocked ? "open" : "download", blocked, e.message === "BLACKCAT_PDF_RESPONSE_UNAVAILABLE");
           throw new Error(code);
         }
         throw e;
