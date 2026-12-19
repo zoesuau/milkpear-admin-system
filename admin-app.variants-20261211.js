@@ -3583,6 +3583,7 @@ function cancelProductManagementEdit(button) {
 
       function getAdminProductShippingRule(product) {
         const config=getProductGroupConfig(product?.variety);
+        if(product?.shippingRule==='with_main') return 'with_main';
         if(config && !config.profile)return encodeGroupShippingRule(config);
         if (variantProfile(product?.variety) === "mikan" && product?.count === "30斤") return "full_1";
         return product?.shippingRule || (normalizeAdminProductCategory(product?.category) === "兩粒禮盒" ||
@@ -3772,7 +3773,8 @@ function cancelProductManagementEdit(button) {
 
       function getAdminProductOrderDisplayName(product) {
         const baseName = getAdminProductDisplayName(product);
-        if (variantProfile(product?.variety) === "mikan") return baseName;
+        if (variantProfile(product?.variety) === "mikan" ||
+          (product?.shippingRule === 'with_main' && product.grade === product.count)) return baseName;
         const count = String(product?.count || "").trim();
         return [baseName, count].filter(Boolean).join("｜") || baseName;
       }
@@ -4060,7 +4062,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 }
 
       function groupShippingMessage(code) {
-        return ({SHIPPING_GROUP_MIX_NOT_SUPPORTED:'目前選到不同群組的商品，請保留同一群組。',GROUP_OFFSHORE_NOT_CONFIGURED:'此群組尚未設定完整離島運費。',GROUP_SHIPPING_NOT_CONFIGURED:'此群組運費尚未設定完整。',GROUP_SHIPPING_REFRESH_REQUIRED:'群組規則已更新，請重新讀取商品。'})[code] || '目前無法確認運費，請重新讀取商品。';
+        return ({MAIN_PRODUCT_REQUIRED:'隨主商品寄送須搭配主商品，請先加入水果。',INDEPENDENT_PENDING:'獨立寄送尚未開放。',SHIPPING_GROUP_MIX_NOT_SUPPORTED:'目前選到不同群組的商品，請保留同一群組。',GROUP_OFFSHORE_NOT_CONFIGURED:'此群組尚未設定完整離島運費。',GROUP_SHIPPING_NOT_CONFIGURED:'此群組運費尚未設定完整。',GROUP_SHIPPING_REFRESH_REQUIRED:'群組規則已更新，請重新讀取商品。'})[code] || '目前無法確認運費，請重新讀取商品。';
       }
       function getProductGroupConfig(name) {
         return (adminSiteSettings.productGroupSettings || []).find(group => !group.deleted && group.name === name);
@@ -5241,8 +5243,8 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         return getActiveAdminProducts()[0] || null;
       }
 
-      function buildAdminProductOptionsHtml(selectedCode = "", preserveExisting = true) {
-        const products = getActiveAdminProducts();
+      function buildAdminProductOptionsHtml(selectedCode = "", preserveExisting = true, groupOrder = false) {
+        const products = getActiveAdminProducts().filter(p => !groupOrder || p.shippingRule !== 'with_main');
         const selectedExistingProduct = getProductByCode(selectedCode);
         if (
           preserveExisting && selectedExistingProduct &&
@@ -5259,7 +5261,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         return products
           .map(
             (product) =>
-              `<option value="${escapeHtml(product.code)}" ${product.code === selectedProduct ? "selected" : ""}>${escapeHtml(getAdminProductDisplayName(product))}${escapeHtml(getAdminProductOptionCategorySegment(product))}｜${escapeHtml(product.count)}｜$${escapeHtml(formatAdminMoney(product.price))}｜${escapeHtml(getAdminProductOptionStockLabel(product))}${isAdminProductSellable(product) ? "" : "｜已停售（僅可保留或減量）"}</option>`,
+              `<option value="${escapeHtml(product.code)}" ${product.code === selectedProduct ? "selected" : ""}>${escapeHtml(getAdminProductDisplayName(product))}${escapeHtml(getAdminProductOptionCategorySegment(product))}｜${escapeHtml(product.count)}｜$${escapeHtml(formatAdminMoney(product.price))}｜${escapeHtml(getAdminProductOptionStockLabel(product))}${product.shippingRule==='with_main'?'｜隨主商品寄送':''}${isAdminProductSellable(product) ? "" : "｜已停售（僅可保留或減量）"}</option>`,
           )
           .join("");
       }
@@ -10094,6 +10096,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                 "LINE 客戶訂單的兩粒裝合計必須為偶數；只有管理端建立的訂單可使用奇數盒。";
               return;
             }
+            if (items.every(item => getProductByCode(item.code)?.shippingRule === 'with_main')) {
+              feedback.className = "admin-content-feedback is-error";
+              feedback.innerText = groupShippingMessage('MAIN_PRODUCT_REQUIRED');
+              return;
+            }
             const currentItems = parseAdminEditableItemsSummary(
               order.itemsSummary,
             );
@@ -13519,6 +13526,9 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         );
         if (exactProducts.length === 1) return String(exactProducts[0].id || "").trim();
 
+        const byName = adminProductCatalog.filter(product =>
+          normalizeAdminProductCode(getAdminProductOrderDisplayName(product)) === normalizedLabel);
+        if (byName.length === 1) return String(byName[0].id || "");
         const gradeMatch = normalizedLabel.match(/(\d+)A/);
         const labelVariety = String(label || "").includes("牛奶梨") ? "牛奶梨"
           : /(蔗香梨|薦香梨)/.test(String(label || "")) ? "蔗香梨"
@@ -13574,6 +13584,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const count = String(product.count || "").trim();
         const series = String(product.productSeries || "").trim() ||
           (["牛奶梨", "蔗香梨"].includes(String(product.variety || "").trim()) ? "禮盒版" : "");
+        if (product.shippingRule === 'with_main') return getAdminProductDisplayName(product);
         return [grade, series, count].filter(Boolean).join("｜");
       }
 
@@ -15637,7 +15648,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                 <span>${escapeHtml(fixedSummary)}</span>
               </div>
               <div class="product-edit-row group-edit-input-row">
-                <select class="edit-select group-product-code" ${quantityLockedAttribute}>${buildAdminProductOptionsHtml(selectedCode)}</select>
+                <select class="edit-select group-product-code" ${quantityLockedAttribute}>${buildAdminProductOptionsHtml(selectedCode, false, true)}</select>
                 <span>×</span>
                 <input type="number" class="edit-qty group-product-qty" min="0" value="${escapeHtml(editableQty)}" ${quantityLockedAttribute}>
                 <span class="group-order-meta">${quantityLocked ? "母單已付款，數量已鎖定" : "可修改未分配數量"}</span>
@@ -15648,7 +15659,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         }
         list.insertAdjacentHTML("beforeend", `
           <div class="product-edit-row">
-            <select class="edit-select group-product-code">${buildAdminProductOptionsHtml(selectedCode)}</select>
+            <select class="edit-select group-product-code">${buildAdminProductOptionsHtml(selectedCode, false, true)}</select>
             <span>×</span>
             <input type="number" class="edit-qty group-product-qty" min="1" value="${escapeHtml(qty)}">
             <button type="button" class="btn-modal-cancel" onclick="this.parentElement.remove()">刪除</button>
@@ -19057,12 +19068,20 @@ ${adminNote}
         updateNewOrderGroupQuantityLimits();
         updateNewOrderCodAmount(null);
         if (!adminProductsReady) return;
+        const previewFeedback=document.getElementById('new-order-feedback');
+        if(previewFeedback?.dataset.shippingError){
+          if(previewFeedback.textContent===previewFeedback.dataset.shippingError) previewFeedback.textContent='';
+          delete previewFeedback.dataset.shippingError;
+        }
         const totals = calculateNewOrderPreviewTotals();
         updateNewOrderCodAmount(totals);
         if (!totals.valid) {
           for(const id of ['new-preview-shipping','new-preview-total']){const el=document.getElementById(id);if(el)el.innerText='待確認';}
           const feedback=document.getElementById('new-order-feedback');
-          if(feedback && totals.shippingError)feedback.textContent=groupShippingMessage(totals.shippingError);
+          if(feedback && totals.shippingError){
+            feedback.textContent=groupShippingMessage(totals.shippingError);
+            feedback.dataset.shippingError=feedback.textContent;
+          }
           return;
         }
         const setText = (id, value) => {
@@ -19696,6 +19715,11 @@ ${adminNote}
           return;
         }
 
+        if (items.every(item => getProductByCode(item.code)?.shippingRule === 'with_main')) {
+          feedback.className = "admin-content-feedback is-error";
+          feedback.innerText = groupShippingMessage('MAIN_PRODUCT_REQUIRED');
+          return;
+        }
         const payload = {
           action: "adminCreateOrder",
           adminSessionToken: String(

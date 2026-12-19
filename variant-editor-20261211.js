@@ -109,13 +109,14 @@ function openVariantEditor(productId, initial = {}) {
   function renderRow(v,i) {
     const original=rows.find(p=>p.id===v.id);
     const manual=!variantProfile(d.variety);
-    const rules=isCitrus() && d.count==='30斤'?['full_1']:['standard_3','half_6'];
-    const names={full_1:'一箱免運',standard_3:'三盒免運',half_6:'六盒免運'};
+    const rules=manual?['group','independent','with_main']:isCitrus() && d.count==='30斤'?['full_1']:['standard_3','half_6'];
+    const names={group:'依群組設定',independent:'獨立寄送（尚未開放）',with_main:'隨主商品寄送',full_1:'一箱免運',standard_3:'三盒免運',half_6:'六盒免運'};
     return `<fieldset data-row="${i}"><legend>${E(v.name || '新款式')}</legend>${photo(v)}<div class="vf-grid">
       ${input('款式名稱','name',v.name,'required maxlength="40"')}
       ${input('款式售價（元）','price',v.price,'type="number" min="1" step="1" placeholder="沿用基本售價"')}
-      ${select('販售狀態','status',statuses,v.status)}
-      ${manual?'':`<label>運費規則<select data-key="rule">${rules.map(k=>`<option value="${k}" ${v.rule===k?'selected':''}>${names[k]}</option>`).join('')}</select></label>`}
+      ${select('販售狀態','status',manual && v.rule==='with_main' ? statuses.filter(s=>s!=='上架') : statuses,v.status)}
+      <label>運費規則<select data-key="rule">${rules.map(k=>`<option value="${k}" ${k==='independent'?'disabled':''} ${v.rule===k?'selected':''}>${names[k]}</option>`).join('')}</select></label>
+      ${manual && v.rule==='with_main'?'<small>僅供後台接單，須搭配主商品。不加運費、不增加寄件數。</small>':''}
       ${isPear()?'':input(original?'帳面庫存（盒）':'首批庫存（盒）','stock',v.stock,'type="number" step="1" placeholder="未控管" '+(original?'disabled':'min="0"'))+
         input('保留給後台（盒）','reserve',v.reserve,'required type="number" min="0" step="1"')}
       </div><label class="vf-check"><input data-key="individual" type="checkbox" ${v.individual?'checked':''}> 含個別包裝</label>
@@ -144,6 +145,11 @@ function openVariantEditor(productId, initial = {}) {
     const target=d.variants[rowIndex(node)] || d;
     if(key==='units') d.count=node.value+'顆';
     else target[key]=node.type==='checkbox'?node.checked:node.type==='number'?(node.value===''?null:node.valueAsNumber):node.value;
+    if(key==='rule' && !variantProfile(d.variety)) {
+      if (target.rule==='with_main' && target.status==='上架') target.status='停售';
+      render();
+      return;
+    }
     if(['variety','category','count'].includes(key)) {
       if(key==='count')d.grade=d.count;
       else {if(key==='variety')d.grade='';setSpec();}

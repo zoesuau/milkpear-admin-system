@@ -30,18 +30,29 @@ function getSeasonalShippingProfile(variety) {
   return "";
 }
 
+// Only the main items determine the freight tariff and the parcel count.
+function freightItems(items) {
+  const selected = items.filter(item => item.qty > 0);
+  if (selected.some(item => item.shippingRule === 'independent')) throw Error('INDEPENDENT_PENDING');
+  const main = selected.filter(item => item.shippingRule !== 'with_main');
+  if (selected.length && !main.length) throw Error('MAIN_PRODUCT_REQUIRED');
+  return main;
+}
+
 function shippingRuleUnits(rule) {
+  if (rule === 'with_main') return 0;
+  if (rule === 'independent') throw Error('INDEPENDENT_PENDING');
   if (rule === "full_1") return 3;
   return rule === "half_6" ? 0.5 : 1;
 }
 
 function calculateSeasonalShipping(items, offshore, legacyCalculate, rates) {
-  const selected = items.filter(item => item.qty > 0);
+  const selected = freightItems(items);
   const profile = (selected[0]?.shippingProfile || getSeasonalShippingProfile(selected[0]?.variety));
   if (!rates?.[profile] || selected.some(item =>
     (item.shippingProfile || getSeasonalShippingProfile(item.variety)) !== profile ||
     !["standard_3", "half_6", "full_1"].includes(item.shippingRule))) {
-    return calculateGroupShipping(items, offshore, legacyCalculate);
+    return calculateGroupShipping(selected, offshore, legacyCalculate);
   }
 
   const units = selected.reduce((sum, item) =>
