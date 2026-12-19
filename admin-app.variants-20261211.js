@@ -6199,9 +6199,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             discountAmount > 0 ? "inline-block" : "none";
         }
 
-        const amountDiv = card.querySelector(".amount");
+        const secondaryTotal = card.querySelector(".order-final-amount");
+        const amountDiv = secondaryTotal || card.querySelector(".amount");
         if (amountDiv) {
-          amountDiv.innerText = `$${formatMoney(finalTotal)}`;
+          amountDiv.innerText = `$${secondaryTotal ? formatAdminMoney(finalTotal) : formatMoney(finalTotal)}`;
         }
       }
 
@@ -8649,6 +8650,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const recipientPhone = String(order?.recipientPhone ?? "").trim();
         const recipientAddress = String(order?.recipientAddress ?? "").trim();
         const finalAmount = formatAdminMoney(order?.finalAmount);
+        const codRaw = String(order?.codCollectionAmount ?? "").trim();
+        const codAmount = order?.paymentState === "cod" && /^\d+$/.test(codRaw) && Number.isSafeInteger(Number(codRaw))
+          ? formatAdminMoney(codRaw)
+          : null;
+        const showCodFirst = codAmount !== null && codAmount !== finalAmount;
         const discountAmountNumber = Number(order?.discountAmount);
         const hasDiscount =
           Number.isFinite(discountAmountNumber) && discountAmountNumber > 0;
@@ -8826,13 +8832,19 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
               </div>
 
               <div class="right-header-box">
-                <div class="amount-payment-row"><div class="amount">$${escapeHtml(finalAmount)}</div><div class="payment-badge ${escapeHtml(paymentClass)}">${escapeHtml(paymentLabel)}</div></div>
+                <div class="amount-payment-row">
+                  <div class="amount">${showCodFirst
+                    ? `<small>代收</small> <span style="display:inline-block;max-width:100%">$${escapeHtml(codAmount)}</span>`
+                    : `$${escapeHtml(finalAmount)}`}</div>
+                  <div class="payment-badge ${escapeHtml(paymentClass)}">${escapeHtml(paymentLabel)}</div>
+                </div>
+                ${showCodFirst ? `<small>訂單金額 <span class="order-final-amount">$${escapeHtml(finalAmount)}</span></small>` : ""}
                 ${
                   hasDiscount
                     ? `<div class="original-amount">$${escapeHtml(originalAmount)}</div>`
                     : ""
                 }
-                ${order.paymentState === "cod" && order.codCollectionAmount !== undefined && order.codCollectionAmount !== null ? `<div class="cod-collection-amount">宅配代收 $${escapeHtml(formatAdminMoney(order.codCollectionAmount))}</div>` : ""}
+                ${!showCodFirst && codAmount !== null ? `<div class="cod-collection-amount">宅配代收 $${escapeHtml(codAmount)}</div>` : ""}
 
               </div>
             </div>
