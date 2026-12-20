@@ -3162,7 +3162,7 @@ function cancelProductManagementEdit(button) {
                   ${products.some(p => p.variantInfo?.pausedStatus) ? `<button type="button" class="product-action-btn" data-group-name="${escapeHtml(variety)}" onclick="event.preventDefault();event.stopPropagation();changeVariantGroup(this.dataset.groupName,'resume')">恢復先前販售款式</button>` : ""}
                   ${!["牛奶梨","蔗香梨","日本蜜柑","火燒柑"].includes(variety) ? `<button type="button" class="product-action-btn" data-group-name="${escapeHtml(variety)}" onclick="event.preventDefault();event.stopPropagation();openProductGroupModal(this.dataset.groupName)">編輯群組設定</button><button type="button" class="product-action-btn" data-group-name="${escapeHtml(variety)}" onclick="event.preventDefault();event.stopPropagation();deleteProductGroup(this.dataset.groupName)">刪除群組</button>` : ""}
                 </summary>
-                <div class="product-variety-body">
+                <div class="product-variety-body"><button type="button" class="product-action-btn" data-group-name="${escapeHtml(variety)}" onclick="openCatalogLayout(this.dataset.groupName)">包裝與顯示</button>
                   <button type="button" class="product-action-btn secondary" data-group-name="${escapeHtml(variety)}" onclick="openVariantEditor(null,{variety:this.dataset.groupName})">新增商品</button>
                   ${products.length ? renderProductGradeFamilies(products) : '<p class="product-card-empty">尚無商品。</p>'}
                 </div>
@@ -3743,6 +3743,12 @@ function cancelProductManagementEdit(button) {
         return String(a.code || "").localeCompare(String(b.code || ""));
       }
 
+      function catalogOptionText_(product){
+        const v=catalogProjection_(product)
+        const name=v.label || getAdminProductDisplayName(product)+getAdminProductOptionCategorySegment(product)+(product.count?'｜'+product.count:'')
+        const stock=Number.isSafeInteger(product.stock)?getAdminProductOptionStockLabel(product):normalizeAdminProductStatus(product.status)==='後台販售，允許超賣'?'允許超賣':''
+        return [name,'$'+formatAdminMoney(product.price),stock].filter(Boolean).join('｜')
+      }
       function getAdminProductOptionStockLabel(product) {
         const label = !Number.isSafeInteger(product?.stock) ? "庫存未控管"
           : product.stock < 0 ? `超賣 ${Math.abs(product.stock)} ${getAdminInventoryUnitLabel(product)}`
@@ -5261,7 +5267,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         return products
           .map(
             (product) =>
-              `<option value="${escapeHtml(product.code)}" ${product.code === selectedProduct ? "selected" : ""}>${escapeHtml(getAdminProductDisplayName(product))}${escapeHtml(getAdminProductOptionCategorySegment(product))}｜${escapeHtml(product.count)}｜$${escapeHtml(formatAdminMoney(product.price))}｜${escapeHtml(getAdminProductOptionStockLabel(product))}${product.shippingRule==='with_main'?'｜隨主商品寄送':''}${isAdminProductSellable(product) ? "" : "｜已停售（僅可保留或減量）"}</option>`,
+              `<option value="${escapeHtml(product.code)}" ${product.code === selectedProduct ? "selected" : ""}>${escapeHtml(catalogOptionText_(product))}${isAdminProductSellable(product) ? "" : "｜已停售（僅可保留或減量）"}</option>`,
           )
           .join("");
       }
@@ -8326,10 +8332,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             收件人: String(order?.recipientName || "未提供").trim(),
             收件電話: String(order?.recipientPhone || "未提供").trim(),
             收件地址: String(order?.recipientAddress || "未提供").trim(),
-            商品內容: String(order?.itemsSummary || "未提供")
+            商品內容: String(order?.itemsDisplaySummary || order?.itemsSummary || "未提供")
               .trim()
               .replace(/\s*\n\s*/g, "、"),
-            商品數量: String(order?.itemsSummary || "未提供")
+            商品數量: String(order?.itemsDisplaySummary || order?.itemsSummary || "未提供")
               .trim()
               .replace(/\s*\n\s*/g, "、"),
             訂單金額: `$${formatAdminMoney(order?.finalAmount)}`,
@@ -8725,7 +8731,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const listSourceIdentity = getAdminListSourceIdentity(order);
         const createdAt = String(order?.createdAt ?? "").trim();
         const lastUpdatedAt = String(order?.lastUpdatedAt ?? "").trim();
-        const listProductSummary = String(order?.itemsSummary || "未提供")
+        const listProductSummary = String(order?.itemsDisplaySummary || order?.itemsSummary || "未提供")
           .replace(/\s+/g, " ")
           .trim();
         const actualShippingDateRow = buildReadOnlyExtraRow(
@@ -8862,7 +8868,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
             <div class="product-section">
               <div class="product-container-view">
-                ${formatMultilineHtml(order?.itemsSummary || "未提供")}
+                ${formatMultilineHtml(order?.itemsDisplaySummary || order?.itemsSummary || "未提供")}
               </div>
             </div>
 
@@ -9079,7 +9085,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         if (!modal || !body || !feedback) return;
 
         const recipientName = String(order.recipientName || "").trim();
-        const itemsSummary = String(order.itemsSummary || "").trim();
+        const itemsSummary = String(order.itemsDisplaySummary || order.itemsSummary || "").trim();
         const finalAmount = formatAdminMoney(order.finalAmount);
         const paymentLabel = formatReadOnlyPaymentLabel(
           order.paymentMethod,
@@ -9428,7 +9434,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         if (!lines.length) return null;
 
         for (const line of lines) {
-          const qtyMatch = line.match(/[×xX*]\s*(\d+)\s*盒/);
+          const qtyMatch = line.match(/[×xX*]\s*(\d+)\s*(盒|瓶|組|袋|箱|包|罐|個|件|入|顆|塊|支|份)(?=\s*(?:[）)]|$|[，,]))/) || line.match(/[（(]\s*(\d+)\s*(盒)\s*[）)]$/);
           if (!qtyMatch) return null;
 
           const qty = Number(qtyMatch[1]);
@@ -9443,7 +9449,15 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           const matches = adminProductCatalog.filter((product) => {
             return [
               product.code,
-              getAdminProductOrderDisplayName(product),
+              getAdminProductOrderDisplayName(product), ...(function aliases(p){
+ const table={
+  'JP-GIFT-5-5JIN':['pf6c74b16d04447d5ba86c02d868255d8','日本蜜柑 禮盒版 5斤','日本蜜柑 五斤 5斤','日本蜜柑 5斤｜禮盒版'],
+  'JP-Q-5-5JIN':['p837cd5767e2c4449bcc32926e30857f0','日本蜜柑 Ｑ版 5斤','日本蜜柑 Ｑ版五斤 5斤','日本蜜柑 5斤｜Q版'],
+  'PR-SPEC-0C-2':['pf79e1306e857494d877669f06373c019','香茅系列 優惠加購兩盒共12塊贈香茅純露噴霧一瓶 香茅艾草波比皂','香茅系列 香茅皂12塊贈露噴霧一瓶 香茅艾草波比皂','香茅艾草波比皂｜12塊贈純露噴霧一瓶']
+ }
+ const row=table[p.code]
+ return row&&row[0]===p.id?row.slice(1):[]
+})(product),
               getAdminProductDisplayName(product),
               product.grade,
             ].some(
@@ -9483,10 +9497,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         if (!lines.length) return [];
 
         return lines.map((line) => {
-          const qtyMatch = line.match(/[×xX*]\s*(\d+)\s*盒/);
+          const qtyMatch = line.match(/[×xX*]\s*(\d+)\s*(盒|瓶|組|袋|箱|包|罐|個|件|入|顆|塊|支|份)(?=\s*(?:[）)]|$|[，,]))/) || line.match(/[（(]\s*(\d+)\s*(盒)\s*[）)]$/);
           return {
             label: line.replace(/[（(].*$/, "").trim() || "歷史商品",
-            qty: qtyMatch ? Number(qtyMatch[1]) : 1,
+            qty: qtyMatch ? Number(qtyMatch[1]) : 1, unit:qtyMatch?.[2] || "盒",
           };
         });
       }
@@ -13161,7 +13175,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           recipientAddress: candidate?.recipientAddress,
           buyerName: manifest.buyerName,
           buyerPhone: manifest.buyerPhone || candidate?.senderPhone,
-          itemsSummary: manifest.itemsSummary,
+          prepBatch: manifest.prepBatch, prepUnpaid: manifest.prepUnpaid, itemsSummary: manifest.itemsSummary, itemsDisplaySummary: manifest.itemsDisplaySummary, catalogLineSnapshot: manifest.catalogLineSnapshot,
           totalBoxes: manifest.totalBoxes,
           finalAmount: manifest.finalAmount,
           expectedShippingDate: manifest.expectedShippingDate,
@@ -13382,12 +13396,12 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
         const parsed = [];
         for (const line of lines) {
-          const qtyMatch = line.match(/[×xX*]\s*(\d+)\s*盒/);
+          const qtyMatch = line.match(/[×xX*]\s*(\d+)\s*(盒|瓶|組|袋|箱|包|罐|個|件|入|顆|塊|支|份)(?=\s*(?:[）)]|$|[，,]))/) || line.match(/[（(]\s*(\d+)\s*(盒)\s*[）)]$/);
           if (!qtyMatch) return { lines, reliable: false };
           const label =
             line
               .replace(/[（(].*$/, "")
-              .replace(/[×xX*]\s*\d+\s*盒.*$/, "")
+              .replace(/[×xX*]\s*\d+\s*(?:盒|瓶|組|袋|箱|包|罐|個|件|入|顆|塊|支|份).*$/, "")
               .trim() || line;
           const qty = Number(qtyMatch[1]);
           if (!Number.isInteger(qty) || qty <= 0) {
@@ -13397,10 +13411,31 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           const unitPrice = priceMatch
             ? Number(String(priceMatch[1] || "").replace(/,/g, ""))
             : null;
-          parsed.push({ label, qty, unitPrice });
+          let unit=qtyMatch[2]
+          if(unit==='盒' && label.includes('香茅')){
+            const id=getShippingManifestProductId(label,unitPrice)
+            const product=id && adminProductCatalog.find(p=>p.id===id)
+            if(product)unit=catalogProjection_(Object.assign({},product,{catalogDisplay:undefined,catalogGroupOptions:undefined})).unit
+          }
+          parsed.push({label,qty,unitPrice,unit});
         }
 
         return { lines, reliable: true, items: parsed };
+      }
+
+      function getManifestDisplayItems_(order) {
+        const snapshot = order && order.catalogLineSnapshot;
+        if (snapshot && snapshot.state === 'review') return {reliable:false,items:[]};
+        if (snapshot && snapshot.state === 'ready') {
+          const lines = snapshot.lines;
+          if (!Array.isArray(lines) || !lines.length ||
+              lines.reduce((sum,line)=>sum+line.qty,0)!==Number(order.totalBoxes)) return {reliable:false,items:[]};
+          return {reliable:true,items:lines.map(line=>({
+            id:line.id, label:line.label, qty:line.qty, unit:line.unit,
+            unitPrice:line.price, components:line.components, group:line.group
+          }))};
+        }
+        return parseShippingManifestItems(order && order.itemsSummary);
       }
 
       function getShippingManifestOrderPackageSpecs(order) {
@@ -13468,24 +13503,24 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         orders.forEach((order) => {
           totalAmount += Number(order?.finalAmount || 0);
 
-          const parsedItems = parseShippingManifestItems(order?.itemsSummary);
+          const parsedItems = getManifestDisplayItems_(order);
           if (!parsedItems.reliable) {
             allItemsReliable = false;
           } else {
             parsedItems.items.forEach((item) => {
               parsedBoxTotal += item.qty;
-              const productId = getShippingManifestProductId(
+              const productId = item.id || getShippingManifestProductId(
                 item.label,
                 item.unitPrice,
               );
-              const productLabel = productId
+              const productLabel = item.id ? item.label : productId
                 ? getShippingManifestProductDisplayLabel(productId)
                 : `${item.label}｜規格待確認`;
-              const productKey = productId || `unresolved:${productLabel}`;
+              const productKey = (productId || `unresolved:${productLabel}`) + (item.unit==="盒"?"":":"+item.unit);
               productTotals.set(
                 productKey,
                 {
-                  label: productLabel,
+                  label: productLabel, unit:item.unit,
                   qty: (productTotals.get(productKey)?.qty || 0) + item.qty,
                   productId: productId || "",
                 },
@@ -13539,7 +13574,15 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         if (exactProducts.length === 1) return String(exactProducts[0].id || "").trim();
 
         const byName = adminProductCatalog.filter(product =>
-          normalizeAdminProductCode(getAdminProductOrderDisplayName(product)) === normalizedLabel);
+          normalizeAdminProductCode(getAdminProductOrderDisplayName(product)) === normalizedLabel || (function aliases(p){
+ const table={
+  'JP-GIFT-5-5JIN':['pf6c74b16d04447d5ba86c02d868255d8','日本蜜柑 禮盒版 5斤','日本蜜柑 五斤 5斤','日本蜜柑 5斤｜禮盒版'],
+  'JP-Q-5-5JIN':['p837cd5767e2c4449bcc32926e30857f0','日本蜜柑 Ｑ版 5斤','日本蜜柑 Ｑ版五斤 5斤','日本蜜柑 5斤｜Q版'],
+  'PR-SPEC-0C-2':['pf79e1306e857494d877669f06373c019','香茅系列 優惠加購兩盒共12塊贈香茅純露噴霧一瓶 香茅艾草波比皂','香茅系列 香茅皂12塊贈露噴霧一瓶 香茅艾草波比皂','香茅艾草波比皂｜12塊贈純露噴霧一瓶']
+ }
+ const row=table[p.code]
+ return row&&row[0]===p.id?row.slice(1):[]
+})(product).some(x=>normalizeAdminProductCode(x)===normalizedLabel));
         if (byName.length === 1) return String(byName[0].id || "");
         const gradeMatch = normalizedLabel.match(/(\d+)A/);
         const labelVariety = String(label || "").includes("牛奶梨") ? "牛奶梨"
@@ -13596,6 +13639,8 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const count = String(product.count || "").trim();
         const series = String(product.productSeries || "").trim() ||
           (["牛奶梨", "蔗香梨"].includes(String(product.variety || "").trim()) ? "禮盒版" : "");
+        const projected=catalogProjection_(Object.assign({},product,{catalogDisplay:undefined,catalogGroupOptions:undefined}))
+        if(projected.label)return projected.label
         if (product.shippingRule === 'with_main') return getAdminProductDisplayName(product);
         return [grade, series, count].filter(Boolean).join("｜");
       }
@@ -13624,14 +13669,14 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             product?.variety === "牛奶梨" ||
             (!product && normalizedLabel.includes("牛奶梨"))
           ) {
-            groups.milk.push([normalizedLabel, qty]);
+            groups.milk.push([normalizedLabel, qty,entry.unit||"盒"]);
           } else if (
             product?.variety === "蔗香梨" ||
             (!product && /(蔗香梨|薦香梨)/.test(normalizedLabel))
           ) {
-            groups.sugar.push([normalizedLabel, qty]);
+            groups.sugar.push([normalizedLabel, qty,entry.unit||"盒"]);
           } else {
-            groups.other.push([normalizedLabel, qty]);
+            groups.other.push([normalizedLabel, qty,entry.unit||"盒"]);
           }
         });
 
@@ -13647,15 +13692,15 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           });
         const buildLines = (entries, groupPattern = null) => {
           if (!entries.length) return "—";
-          const displayEntries = entries.map(([label, qty]) => [
+          const displayEntries = entries.map(([label, qty,unit]) => [
             groupPattern
               ? label.replace(groupPattern, "").replace(/^[\s：:｜|-]+/, "").trim() || label
               : label,
-            qty,
+            qty,unit,
           ]);
           return sortEntries(displayEntries)
-            .map(([label, qty]) => {
-              return `${escapeHtml(label)}：${escapeHtml(qty)} 盒`;
+            .map(([label, qty,unit]) => {
+              return `${escapeHtml(label)}：${escapeHtml(qty)} ${escapeHtml(unit)}`;
             })
             .join("<br>");
         };
@@ -13674,7 +13719,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
               <div class="shipping-manifest-product-lines">${buildLines(groups.sugar, /(蔗香梨|薦香梨)/g)}</div>
             </div>
             ${otherHtml}
-            <div class="shipping-manifest-product-total">合計：${escapeHtml(stats.boxTotal)} 盒</div>
+            <div class="shipping-manifest-product-total">合計：${escapeHtml(stats.boxTotal)} ${[...stats.productTotals.values()].every(x=>x.unit==="盒")?"盒":"份"}</div>
           </div>
         `;
       }
@@ -13966,6 +14011,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         syncShippingManifestOrderingControls(orders);
         const stats = buildShippingManifestStats(orders);
         const productSummaryText = buildShippingManifestProductSummary(stats);
+        renderCatalogPreparation(productSummary,orders,isPendingDateMode,remoteDataReady && !shippingManifestRemoteLoading && !remoteDataFailed);
         const dateLabel = isPendingDateMode
           ? "待排出貨日期"
           : hasValidDateRange
@@ -14069,7 +14115,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                     : ""
                 }</td>
                 <td class="cell-recipient">${escapeHtml(order?.recipientName || "—")}</td>
-                <td class="cell-items">${formatMultilineHtml(order?.itemsSummary || "—")}</td>
+                <td class="cell-items">${formatMultilineHtml(order?.itemsDisplaySummary || order?.itemsSummary || "—")}</td>
                 <td class="cell-money">$${escapeHtml(formatAdminMoney(order?.finalAmount || 0))}</td>
                 <td class="cell-sender">${escapeHtml(senderName || "—")}</td>
                 <td class="cell-note">${formatMultilineHtml(note || "—")}</td>
@@ -14247,10 +14293,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const itemsSummary = String(
           candidate?.fields?.itemsSummary || "",
         ).trim();
-        const parsed = parseShippingManifestItems(itemsSummary);
+        const parsed = getManifestDisplayItems_(candidate?.fields);
         if (parsed.reliable) {
           return parsed.items.map(
-            (item) => `${item.label} × ${item.qty}盒`,
+            (item) => `${item.label} × ${item.qty}${item.unit||"盒"}`,
           );
         }
         return itemsSummary
@@ -14259,8 +14305,8 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             line
               .trim()
               .replace(
-                /[（(]\s*\$[\d,]+\s*[×xX*]\s*(\d+)\s*盒\s*[）)]/g,
-                " × $1盒",
+                /[（(]\s*\$[\d,]+\s*[×xX*]\s*(\d+)\s*(盒|瓶|組|袋|箱|包|罐|個|件|入|顆|塊|支|份)(?=\s*(?:[）)]|$|[，,]))\s*[）)]/g,
+                " × $1$2",
               ),
           )
           .filter(Boolean);
@@ -19916,3 +19962,339 @@ ${adminNote}
       let adminPageInitializationStarted = false;
       window.addEventListener("DOMContentLoaded", initializeAdminPage, { once: true });
       void initializeAdminPage();
+
+// Presentation and receipt metadata never replace the on-disk inventory identity.
+function catalogProjection_(p) {
+  const citrus = p.variety === '日本蜜柑' || p.variety === '火燒柑' || p.shippingProfile === 'mikan'
+  const pear = p.variety === '牛奶梨' || p.variety === '蔗香梨' || ['pear','legacyPear'].includes(p.shippingProfile)
+  const attached = p.variety === '香茅系列' || p.shippingRule==='with_main'
+  const series = String(p.productSeries || '').trim()
+  const spec = pear ? p.category : attached ? (/300ml$/i.test(p.grade) ? '300ml' : '') : p.count
+  let style = series
+  if(citrus){
+    if(series === '五斤' && spec === '5斤') style='禮盒版'
+    if(series === 'Ｑ版五斤' && spec === '5斤' || series === 'Ｑ版') style='Q版'
+    if(style === spec) style=''
+  }
+  if(attached && series === '香茅皂12塊贈露噴霧一瓶') style='12塊贈純露噴霧一瓶'
+  if(attached && series === '單瓶' && spec==='300ml')style=''
+  const base=attached ? String(p.grade).replace(/ 300ml$/i,'') : p.variety
+  let label=citrus || attached ? [[base,spec].filter(Boolean).join(' '),style].filter(Boolean).join('｜') : ''
+  let unit=attached && ['六瓶組','香茅皂12塊贈露噴霧一瓶'].includes(series) ? '組' : attached && series==='單瓶' ? '瓶' : '盒'
+  const groupOptions=p.catalogGroupOptions
+  if(groupOptions?.fields){
+    const fields=groupOptions.fields
+    const bits=[fields.group?p.variety:'',fields.name&&!citrus&&!pear?(attached?base:p.grade):'',
+      fields.grade?p.grade:'',fields.package&&spec!=='一般禮盒'?spec:'',
+      fields.variants!=='hide'?style:'',fields.count&&pear?p.count:'']
+    label=Array.from(new Set(bits.filter(Boolean))).join('｜')||label
+    if(!attached)unit=groupOptions.unit||unit
+  }
+  const custom=p.catalogDisplay
+  const baseView={label,unit,spec,style,fruitCount:pear ? parseInt(p.count,10) : null}
+  if(custom && custom.id===p.id && custom.code===p.code)return {...baseView,label:custom.label,unit:custom.unit,spec:custom.spec}
+  return baseView
+}
+
+function catalogComponents_(p) {
+ if(p.catalogDisplay&&Array.isArray(p.catalogDisplay.components))return p.catalogDisplay.components.map(part=>part.slice())
+ const v=catalogProjection_(p)
+ if(v.fruitCount)return [[p.variety+' '+p.grade,v.fruitCount,'顆']]
+ if(['日本蜜柑','火燒柑'].includes(p.variety)&&/^\d+斤$/.test(p.count))return [[p.variety,parseInt(p.count,10),'斤']]
+ if(p.variety==='香茅系列'){
+  const lines={
+   'PR-SPEC-0C-2':[['波比皂',12,'塊'],['純露噴霧',1,'瓶',true]],
+   'PR-SPEC-0C':[['波比皂',6,'塊']],
+   'PR-300ML-300C':[['純露噴霧 300ml',1,'瓶']],
+   'PR-SPEC-0C-3':[['滾珠瓶',1,'瓶']],
+   'PR-SPEC-0C-4':[['滾珠瓶',6,'瓶']]
+  }
+  return lines[p.code]||[]
+ }
+ return []
+}
+
+function normalizeCatalogComponents_(value) {
+ if(!Array.isArray(value)||value.length>50)throw Error('CATALOG_COMPONENTS_INVALID')
+ const seen=new Set()
+ return value.map(part=>{
+  if(!Array.isArray(part)||(part.length!==3&&part.length!==4))throw Error('CATALOG_COMPONENTS_INVALID')
+  const name=typeof part[0]==='string'?part[0].trim().normalize('NFC'):''
+  const quantity=part[1],unit=part[2],gift=part[3]===true
+  if(!name||name.length>80||/[\u0000-\u001f\u007f<>｜|]/.test(name)||
+     !Number.isSafeInteger(quantity)||quantity<1||quantity>100000||
+     !['盒','瓶','組','袋','箱','包','罐','個','件','入','顆','塊','支','份','斤','公斤','克','毫升','公升','ml','g','kg'].includes(unit)||
+     (part.length===4&&typeof part[3]!=='boolean'))throw Error('CATALOG_COMPONENTS_INVALID')
+  const key=JSON.stringify([name,unit,gift])
+  if(seen.has(key))throw Error('CATALOG_COMPONENTS_INVALID')
+  seen.add(key)
+  return gift?[name,quantity,unit,true]:[name,quantity,unit]
+ })
+}
+
+function preparationTotals(orders,group,batch,exclude){
+ const result=new Map(),unknown=new Set(),seen=new Set()
+ for(const o of orders){
+  if(['已取消','已寄出'].includes(o.orderStatus)||batch&&o.prepBatch!==batch)continue
+  if(!o.orderNo||seen.has(o.orderNo)||typeof o.prepUnpaid!=='boolean'){
+   unknown.add(o.orderNo||'缺少單號');continue
+  }
+  seen.add(o.orderNo)
+  if(exclude&&o.prepUnpaid)continue
+  const parsed=getManifestDisplayItems_(o)
+  if(!parsed.reliable||parsed.items.reduce((s,i)=>s+i.qty,0)!==Number(o.totalBoxes)){
+   unknown.add(o.orderNo);continue
+  }
+  for(const item of parsed.items){
+   const id=item.id||getShippingManifestProductId(item.label,item.unitPrice)
+   const product=id&&adminProductCatalog.find(p=>p.id===id)
+   const itemGroup=item.group||(product&&product.variety)
+   if(!itemGroup){unknown.add(o.orderNo);continue}
+   if(group&&itemGroup!==group)continue
+   const parts=item.id?item.components:catalogComponents_(Object.assign({},product,{catalogDisplay:undefined,catalogGroupOptions:undefined}))
+   if(!parts.length)unknown.add(o.orderNo)
+   for(const [label,amount,unit,gift] of parts){
+    const key=JSON.stringify([label,unit])
+    const stat=result.get(key)||{label,unit,qty:0,gifts:0,unpaid:0,orders:[]}
+    const n=amount*item.qty
+    stat.qty+=n
+    if(gift)stat.gifts+=n
+    if(o.prepUnpaid)stat.unpaid+=n
+    stat.orders.push(o.orderNo+' × '+n)
+    result.set(key,stat)
+   }
+  }
+ }
+ return {totals:[...result.values()],unknown:[...unknown]}
+}
+
+function preparationUnallocatedGroups_(groups, selectedGroup='') {
+ const pending=[]
+ for(const group of groups){
+  if(group.status!=='open')continue
+  for(const line of group.items||[]){
+   if(!Number.isSafeInteger(line.remainingQty)||line.remainingQty<1)continue
+   const product=adminProductCatalog.find(p=>p.code===line.code)
+   if(selectedGroup&&product&&product.variety!==selectedGroup)continue
+   const view=product&&catalogProjection_(product)
+   pending.push({groupOrderId:group.groupOrderId,
+    label:view?.label||(product&&getAdminProductOrderDisplayName(product))||line.code+'（商品待核對）',
+    qty:line.remainingQty,unit:view?.unit||'份'})
+  }
+ }
+ return pending
+}
+
+function renderCatalogPreparation(anchor,orders,pending,ready){
+ document.getElementById('preparationList')?.remove()
+ if(!ready)return
+ const panel=document.createElement('details')
+ panel.id='preparationList'
+ const summary=document.createElement('summary')
+ summary.textContent=pending?'未排程需求（不列入當日備貨）':'備貨明細（依目前出貨篩選）'
+ panel.append(summary)
+ function select(title,values){
+  const el=document.createElement('select')
+  el.setAttribute('aria-label',title)
+  el.add(new Option(title,''))
+  for(const v of new Set(values.filter(Boolean)))el.add(new Option(v,v))
+  panel.append(el)
+  return el
+ }
+ const group=select('全部商品群組',adminProductCatalog.map(p=>p.variety))
+ const batch=select('全部批次',orders.map(o=>o.prepBatch))
+ const skip=document.createElement('input'),label=document.createElement('label')
+ skip.type='checkbox';label.append(skip,'排除未付轉帳')
+ const details=document.createElement('section')
+ const unallocated=document.createElement('section')
+ panel.append(label,details,unallocated)
+ let groups=null,groupError='',groupLoading=false
+ function showUnallocated(){
+  unallocated.replaceChildren()
+  const heading=document.createElement('h4')
+  heading.textContent='未分配團單預估（未列入出貨日或批次合計）'
+  unallocated.append(heading)
+  if(groupError){unallocated.append('團單讀取失敗，請重新整理。');return}
+  if(groups===null){unallocated.append(groupLoading?'讀取團單中…':'團單尚未載入。');return}
+  const entries=preparationUnallocatedGroups_(groups,group.value)
+  if(!entries.length)unallocated.append('沒有未分配的團單商品。')
+  for(const entry of entries){
+   const line=document.createElement('div')
+   line.textContent=entry.groupOrderId+'　'+entry.label+' × '+entry.qty+entry.unit
+   unallocated.append(line)
+  }
+ }
+ async function loadGroups(){
+  if(typeof postGroupOrderAction!=='function'){
+   unallocated.hidden=true
+   return
+  }
+  if(groups!==null||groupLoading)return
+  groupLoading=true;groupError='';showUnallocated()
+  try{
+   const result=await postGroupOrderAction({action:'adminReadGroupOrders'})
+   if(!result||!Array.isArray(result.groups))throw Error()
+   if(panel.isConnected)groups=result.groups
+  }catch{groupError='failed'}
+  finally{groupLoading=false;if(panel.isConnected)showUnallocated()}
+ }
+ function show(){
+  details.replaceChildren()
+  const report=preparationTotals(orders,group.value,batch.value,skip.checked)
+  for(const line of report.totals){
+   const row=document.createElement('details'),title=document.createElement('summary')
+   title.textContent=line.label+' '+line.qty+' '+line.unit+'（含贈品 '+line.gifts+'、未付 '+line.unpaid+'）'
+   row.append(title,line.orders.join('、'));details.append(row)
+  }
+  if(report.unknown.length)details.append('部分資料待核對，請勿依此總量備貨。'+report.unknown.join('、'))
+  else if(!report.totals.length)details.append('所選範圍沒有待備貨商品。')
+  showUnallocated()
+ }
+ panel.addEventListener('change',show)
+ panel.addEventListener('toggle',()=>{if(panel.open){show();loadGroups()}})
+ anchor.after(panel)
+}
+
+function openCatalogLayout(name){
+ const state=adminSiteSettings.catalogLayouts
+ if(!state||state.disabled||!adminProductCatalogVersion){setProductManagementFeedback('請重新載入商品設定。','error');return}
+ const version=adminProductCatalogVersion,group=state.groups.find(g=>g.name===name)
+ const products=adminProductCatalog.filter(p=>p.variety===name)
+ const dlg=document.createElement('dialog')
+ dlg.style.cssText='border:1px solid #ccd8cb;border-radius:14px;width:min(680px,92vw);max-height:88dvh;color:#243d30;box-sizing:border-box'
+ const make=(tag,text,parent=dlg)=>{const el=document.createElement(tag);el.textContent=text;parent.append(el);return el}
+ make('h2',name+'・包裝與顯示')
+ make('p','包裝規格每行一項。選擇包裝後請核對顯示名稱。此處不會更動每盒顆數、重量、售價或運費。')
+ const specs=make('textarea','')
+ specs.style.cssText='width:100%;box-sizing:border-box'
+ specs.setAttribute('aria-label','包裝規格')
+ const defaults=['日本蜜柑','火燒柑'].includes(name)?['5斤','10斤','30斤']:['牛奶梨','蔗香梨'].includes(name)?['一般禮盒','兩粒禮盒']:[]
+ specs.value=(group?.specs||[...new Set([...defaults,...products.map(p=>catalogProjection_(p).spec).filter(Boolean)])]).join('\n')
+ const list=()=>specs.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
+ const options=group?.options||{
+  fields:{group:name!=='香茅系列',name:!['牛奶梨','蔗香梨','日本蜜柑','火燒柑'].includes(name),
+   grade:['牛奶梨','蔗香梨'].includes(name),count:['牛奶梨','蔗香梨'].includes(name),
+   package:true,variants:'auto',photos:true},unit:'盒'
+ }
+ const optionBox=make('fieldset','')
+ make('legend','群組顯示欄位',optionBox)
+ const switches={}
+ for(const [key,title] of [['group','顯示商品群組'],['name','顯示商品名稱'],['grade','顯示級別'],['package','顯示包裝規格'],['count','顯示每盒顆數']]){
+  const label=make('label','',optionBox)
+  label.style.display='inline-block';label.style.marginRight='12px'
+  const control=make('input','',label);control.type='checkbox';control.checked=!!options.fields[key]
+  label.append(title);switches[key]=control
+ }
+ const variantsField=make('label','款式顯示 ',optionBox),variants=make('select','',variantsField)
+ for(const [key,title] of [['auto','有款式時顯示'],['always','顯示'],['hide','隱藏']])variants.add(new Option(title,key))
+ variants.value=options.fields.variants
+ const unitField=make('label','預設銷售單位 ',optionBox),defaultUnit=make('select','',unitField)
+ for(const value of ['盒','瓶','組','袋','箱','包','罐','個','件','入','顆','塊','支','份'])defaultUnit.add(new Option(value,value))
+ defaultUnit.value=options.unit||'盒'
+ const readOptions=()=>({fields:{...Object.fromEntries(Object.entries(switches).map(([k,v])=>[k,v.checked])),variants:variants.value,photos:true},unit:defaultUnit.value})
+ const copy=make('select','')
+ copy.add(new Option('複製其他群組的包裝選項',''))
+ for(const g of state.groups.filter(g=>g.name!==name))copy.add(new Option(g.name,g.name))
+ const fields=products.map(p=>{
+  const view=catalogProjection_(p)
+  const box=make('fieldset','');box.style.cssText='min-width:0;margin:12px 0;border:1px solid #ccd8cb'
+  make('legend',p.code,box)
+  const input=(tag,caption)=>{
+   const label=make('label',caption,box);label.style.display='block'
+   const el=make(tag,'',label);el.style.cssText='width:100%;box-sizing:border-box;padding:8px;margin:4px 0'
+   el.setAttribute('aria-label',caption)
+   return el
+  }
+  const spec=input('select','包裝規格'),unit=input('select','銷售單位'),label=input('input','顯示名稱')
+  const sync=(current=spec.value)=>{
+   spec.replaceChildren(new Option('不顯示',''))
+   for(const option of list())spec.add(new Option(option,option))
+   if(current&&!list().includes(current))spec.add(new Option('請重新選擇 · '+current,current))
+   spec.value=current||''
+  }
+  sync(view.spec)
+  for(const v of ['盒','瓶','組','袋','箱','包','罐','個','件','入','顆','塊','支','份'])unit.add(new Option(v,v))
+  unit.value=view.unit;label.maxLength=40
+  label.value=view.label||getAdminProductOrderDisplayName(p)
+  const components=input('textarea','每售一份的備貨內容')
+  components.rows=3
+  components.placeholder='品名｜數量｜單位｜贈品（選填）'
+  components.value=catalogComponents_(p).map(part=>part.slice(0,3).join('｜')+(part[3]?'｜贈品':'')).join('\n')
+  const readComponents=()=>normalizeCatalogComponents_(components.value.split(/\r?\n/).map(line=>line.trim()).filter(Boolean).map(line=>{
+   const parts=line.split(/[｜|]/).map(value=>value.trim())
+   if(parts.length<3||parts.length>4||parts.length===4&&parts[3]!=='贈品')throw Error('CATALOG_COMPONENTS_INVALID')
+   return [parts[0],Number(parts[1]),parts[2],parts[3]==='贈品']
+  }))
+  const preview=make('div','',box)
+  function show(){
+   const s=label.value.trim(),price='$'+formatAdminMoney(p.price)
+   preview.replaceChildren()
+   for(const t of ['建單　'+s+'｜'+price,'前台　'+(p.status==='上架'&&p.shippingRule!=='with_main'?s+'｜'+price:'未公開'),'明細　'+s+' × 1'+unit.value,'LINE 預覽　'+s+' 1'+unit.value+' '+price])make('div',t,preview)
+  }
+  const generate=()=>{
+   const opts=readOptions(),f=opts.fields
+   const bits=[f.group&&p.variety,f.name&&p.grade===p.count&&p.grade!==spec.value&&p.grade,
+    f.name&&p.grade!==p.count&&p.grade,f.grade&&p.grade,f.package&&spec.value!=='一般禮盒'&&spec.value,
+    f.variants!=='hide'&&view.style,f.count&&p.count]
+   label.value=[...new Set(bits.filter(Boolean))].join('｜');show()
+  }
+  spec.onchange=generate
+  unit.onchange=label.oninput=show;show()
+  return {sync:()=>sync(),generate,setDefaultUnit:value=>{unit.value=value;show()},read:()=>({id:p.id,code:p.code,spec:spec.value,unit:unit.value,label:label.value.trim(),components:readComponents()})}
+ })
+ optionBox.addEventListener('change',event=>{
+  if(event.target===defaultUnit)fields.forEach(f=>f.setDefaultUnit(defaultUnit.value))
+  else fields.forEach(f=>f.generate())
+ })
+ specs.oninput=()=>fields.forEach(f=>f.sync())
+ copy.onchange=()=>{const g=state.groups.find(g=>g.name===copy.value);if(g){specs.value=[...new Set([...list(),...g.specs])].join('\n');specs.oninput()}}
+ const message=make('p','')
+ const copyBox=make('fieldset','')
+ make('legend','複製已儲存的群組設定',copyBox)
+ make('p','新群組會沿用欄位、包裝、預設單位及運費方案。可以再建立自己的商品。',copyBox)
+ const targetName=make('input','',copyBox)
+ targetName.placeholder='新的商品群組名稱';targetName.maxLength=40
+ const copyGroupButton=make('button','複製群組設定',copyBox)
+ let copyKey=''
+ let lastTarget=''
+ copyGroupButton.onclick=async()=>{
+  const target=targetName.value.trim()
+  if(!target){message.textContent='請輸入新群組名稱。';return}
+  const token=(window.AdminSessionStorage||sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)
+  if(!token){message.textContent='請重新登入。';return}
+  if(target!==lastTarget){lastTarget=target;copyKey=(crypto.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2))}
+  copyGroupButton.disabled=true
+  try{
+   const sourceRevision=(adminSiteSettings.productGroupSettings||[]).find(g=>g.name===name&&!g.deleted)?.revision||0
+   const res=await fetchWithTimeout(GAS_ORDERS_API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'adminSaveProductGroup',copyGroup:{source:name,target,requestKey:copyKey,sourceRevision},expectedRevision:state.revision,catalogVersion:version,adminSessionToken:token})},60000,true)
+   const reply=await res.json()
+   if(!res.ok||!reply.ok||!reply.siteSettings||!Array.isArray(reply.products))throw Error(reply.error||'COPY_FAILED')
+   if((window.AdminSessionStorage||sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)!==token||adminProductCatalogVersion!==version)throw Error()
+   adminSiteSettings={...adminSiteSettings,...reply.siteSettings};adminProductCatalog=reply.products;adminProductCatalogVersion=reply.catalogVersion
+   renderProductManagement();refreshNewOrderProductOptions();dlg.close()
+  }catch{message.textContent='群組尚未確認建立。請重新整理核對名稱與設定。'}
+  finally{copyGroupButton.disabled=false}
+ }
+ const close=make('button','取消'),save=make('button','儲存設定')
+ close.onclick=()=>dlg.close()
+ dlg.onclose=()=>dlg.remove()
+ save.onclick=async()=>{
+  let layout
+  try{layout={name,specs:list(),items:fields.map(f=>f.read()),options:readOptions()}}
+  catch{message.textContent='備貨內容請逐行填寫品名、正整數數量、單位及選填的贈品標記。';return}
+  if(layout.items.some(x=>!x.label||x.spec&&!layout.specs.includes(x.spec))){message.textContent='請確認顯示名稱，並重新選擇已移除的包裝規格。';return}
+  const token=(window.AdminSessionStorage||sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)
+  if(!token){message.textContent='請重新登入。';return}
+  save.disabled=true
+  try{
+   const res=await fetchWithTimeout(GAS_ORDERS_API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'adminSaveProductGroup',layout,expectedRevision:state.revision,catalogVersion:version,adminSessionToken:token})},60000,true)
+   const reply=await res.json()
+   if(!res.ok||!reply.ok||!reply.layouts||!Array.isArray(reply.products))throw Error()
+   if((window.AdminSessionStorage||sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)!==token||adminProductCatalogVersion!==version)throw Error()
+   adminSiteSettings.catalogLayouts=reply.layouts;adminProductCatalog=reply.products
+   renderProductManagement();refreshNewOrderProductOptions();dlg.close()
+  }catch{message.textContent='未確認儲存，請重新讀取並核對設定。'}
+  finally{save.disabled=false}
+ }
+ document.body.append(dlg);dlg.showModal()
+}

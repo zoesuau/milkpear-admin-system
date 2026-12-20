@@ -112,7 +112,7 @@ function openVariantEditor(productId, initial = {}) {
     const rules=manual?['group','independent','with_main']:isCitrus() && d.count==='30斤'?['full_1']:['standard_3','half_6'];
     const names={group:'依群組設定',independent:'獨立寄送（尚未開放）',with_main:'隨主商品寄送',full_1:'一箱免運',standard_3:'三盒免運',half_6:'六盒免運'};
     return `<fieldset data-row="${i}"><legend>${E(v.name || '新款式')}</legend>${photo(v)}<div class="vf-grid">
-      ${input('款式名稱','name',v.name,'required maxlength="40"')}
+      ${d.variants.length>1?input('款式名稱','name',v.name,'required maxlength="40" '+(original?'disabled':'')):''}${original&&d.variants.length>1?'<small>顯示名稱請在群組的包裝與顯示中修改。</small>':''}
       ${input('款式售價（元）','price',v.price,'type="number" min="1" step="1" placeholder="沿用基本售價"')}
       ${select('販售狀態','status',manual && v.rule==='with_main' ? statuses.filter(s=>s!=='上架') : statuses,v.status)}
       <label>運費規則<select data-key="rule">${rules.map(k=>`<option value="${k}" ${k==='independent'?'disabled':''} ${v.rule===k?'selected':''}>${names[k]}</option>`).join('')}</select></label>
@@ -128,7 +128,7 @@ function openVariantEditor(productId, initial = {}) {
       ${select('商品群組','variety',getAdminProductGroupNames(),d.variety,!!existing)}
       ${input('基本售價（元）','basePrice',d.basePrice,'required type="number" step="1" min="1"')}
       ${isPear()?input('級別','grade',d.grade,'required maxlength="40" '+(existing?'disabled':''))+
-        select('禮盒規格','category',['一般禮盒','兩粒禮盒'],d.category,!!existing)+
+        select('包裝規格','category',['一般禮盒','兩粒禮盒'],d.category,!!existing)+
         input('每盒顆數','units',parseInt(d.count)||'','type="number" min="1" step="1" required '+(existing || d.category==='兩粒禮盒'?'disabled':'')):
         select('包裝規格','count',[...new Set([...specs(),d.count].filter(Boolean))],d.count,!!existing)}
       </div>${isPear()?`<p>${existing?'同級共用庫存 '+E(existing.stock)+' 顆，B 級預留 '+E(existing.adminReservedStock)+' 顆。':'同品種、同級別共用顆數庫存。'}</p>`:''}
