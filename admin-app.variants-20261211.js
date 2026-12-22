@@ -160,7 +160,7 @@
       ]);
       const ADMIN_CARD_VIEW_MODES = new Set(["full", "compact", "list"]);
       const ADMIN_ORDER_SEARCH_DEBOUNCE_MS = 350;
-      const OFFSHORE_SHIPPING_KEYWORDS = ["金門", "澎湖", "連江", "馬祖", "綠島"];
+      const OFFSHORE_SHIPPING_KEYWORDS = ["金門", "澎湖", "連江", "馬祖", "綠島", "蘭嶼鄉", "琉球鄉"];
       let adminCurrentPage = 1;
       let adminCardViewMode = "full";
       let currentAdminName =
