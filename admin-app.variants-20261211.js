@@ -8771,6 +8771,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 	            data-requested-shipping-sort-order="${Number.isFinite(requestedShippingSortOrder) ? escapeHtml(requestedShippingSortOrder) : ""}"
 	            data-created-at="${escapeHtml(createdAt)}"
 	            data-last-updated-at="${escapeHtml(lastUpdatedAt)}"
+	            data-edit-version="${escapeHtml(order.editVersion || "")}"
 	            ${adminPaymentEditable ? 'data-admin-workflow-editor="true"' : ""}
             data-search-text="${escapeHtml(searchText)}"
           >
@@ -9632,7 +9633,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           // Hydrate only the initially unavailable product fields; never replace
           // recipient, notes, quantities or an already edited product list.
           if (editor.dataset.catalogPending === "true") {
-            const order = getLatestAdminOrder(card.dataset.orderNo);
+            const order = editor.orderEditBase;
             const items = parseAdminEditableItemsSummary(order?.itemsSummary);
             if (Array.isArray(items)) {
               editor.querySelector('.admin-content-product-fields').innerHTML =
@@ -9685,11 +9686,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         }
       }
 
-      async function enterAdminContentEdit(card) {
+      function enterAdminContentEdit(card, freshOrder = null) {
         if (!card || card.dataset.contentEditing === "true") return;
 
         const orderNo = card.dataset.orderNo || "";
-        const order = getLatestAdminOrder(orderNo);
+        const order = freshOrder || getLatestAdminOrder(orderNo);
         const status = String(order?.orderStatus || "");
         const shippedOnly = status === "已寄出";
         const host = card.querySelector(".admin-content-editor-host");
@@ -9786,10 +9787,12 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           </div>
         `;
 
+        host.querySelector(".admin-content-editor").orderEditBase = { ...order };
         card.dataset.contentEditing = "true";
         card
           .querySelector(".admin-content-edit-trigger")
           ?.setAttribute("disabled", "disabled");
+        if (!card.isConnected) return;
         updateAdminContentPreview(card);
         scrollAdminOrderCardIntoView(orderNo);
         if (!shippedOnly) {
@@ -10020,11 +10023,159 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         return messages[errorCode] || "內容儲存失敗，請稍後再試。";
       }
 
+      // A conflict never advances the open form's version. Build a separate
+      // card from the server row and copy only edits the operator reviewed.
+      function reviewAdminOrderConflict(card, editor, latest) {
+        const content = editor.matches(".admin-content-editor");
+        const note = editor.matches(".admin-note-editor");
+        const base = editor.orderEditBase || getLatestAdminOrder(card.dataset.orderNo);
+        const message = "訂單已更新，這次沒有儲存。你的輸入仍留在此頁。";
+        const feedback = editor.querySelector(".admin-content-feedback, .admin-note-feedback, .admin-workflow-feedback");
+        if (feedback) feedback.textContent = message;
+        if (!card.isConnected || !latest?.editVersion || latest.orderNo !== card.dataset.orderNo) return;
+
+        const fields = [
+          ["recipientName", "收件人", ".admin-content-recipient-name"],
+          ["recipientPhone", "收件電話", ".admin-content-recipient-phone"],
+          ["recipientAddress", "收件地址", ".admin-content-recipient-address"],
+          ["customerNote", "客戶備註", ".admin-content-customer-note"],
+          ["buyerName", "訂購人", ".admin-content-buyer-name"],
+          ["buyerPhone", "訂購電話", ".admin-content-buyer-phone"],
+          ["discountAmount", "優惠金額", ".admin-content-discount-amount"],
+          ["discountReason", "優惠原因", ".admin-content-discount-reason"],
+          ["adminNote", "管理員備註", note ? ".admin-note-textarea" : ".admin-content-admin-note"],
+          ["showOaTextOrderMarker", "文字訂單標記", ".admin-content-oa-marker"],
+          ["expectedShippingDate", "確定出貨日期", ".admin-workflow-date"],
+          ["deliveryTimeSlot", "配達時段", ".admin-workflow-delivery-time-slot"],
+          ["paymentState", "付款狀態", ".admin-workflow-payment"],
+          ["itemsSummary", "訂購商品"], ["orderStatus", "訂單狀態"],
+          ["finalAmount", "訂單金額"], ["codCollectionAmount", "代收金額"],
+        ];
+        const baseline = content ? base : note ? { ...base, adminNote: editor.dataset.baselineNote } : {
+          ...base, expectedShippingDate: editor.dataset.baselineDate,
+          deliveryTimeSlot: editor.dataset.baselineDeliveryTimeSlot, paymentState: editor.dataset.baselinePayment,
+        };
+        const dialog = document.createElement("dialog");
+        dialog.className = "order-review";
+        dialog.setAttribute("aria-label", "訂單已更新");
+        dialog.innerHTML = `<form><h2>訂單已更新</h2>
+          <p>這次沒有儲存，輸入已保留。請核對最新資料和你的修改，載入後還要再按一次儲存。</p>
+          <div class="changes"></div><p role="alert" hidden></p>
+          <footer><button type="button" autofocus>回到草稿</button><button type="submit">載入核對結果</button></footer></form>`;
+        const changes = dialog.querySelector(".changes");
+        const pending = [];
+        const text = value => String(value ?? "").replace(/\r\n?/g, "\n");
+        const display = (key, value) => {
+          if (key === "paymentState") return getPaymentLabelFromState(value) || value;
+          if (key === "deliveryTimeSlot") return formatAdminDeliveryTimeSlotLabel(value);
+          if (key === "showOaTextOrderMarker") return value ? "顯示" : "不顯示";
+          return text(value) || "（空白）";
+        };
+        for (const [key, label, selector] of fields) {
+          const control = selector && editor.querySelector(selector);
+          const property = control?.type === "checkbox" ? "checked" : "value";
+          const original = baseline?.[key];
+          const value = control ? control[property] : original;
+          const items = key === "itemsSummary" && editor.dataset.productsEditable === "true"
+            ? getAdminContentEditorItems(card) : null;
+          const edited = items ? !adminContentItemsEqual(parseAdminEditableItemsSummary(original), items)
+            : control && !control.disabled && text(value) !== text(original);
+          const changed = text(latest[key]) !== text(original);
+          if (!edited && !changed) continue;
+          const row = document.createElement("section");
+          const add = (tag, str) => {
+            const el = document.createElement(tag);
+            el.textContent = str;
+            row.append(el);
+            return el;
+          };
+          add("strong", label);
+          add("div", "最新　" + display(key, latest[key]));
+          if (edited) {
+            const summary = items
+              ? items.map(i => (getAdminProductOrderDisplayName(getProductByCode(i.code)) || i.code) + " × " + i.qty).join("、")
+              : display(key, value);
+            add("div", "我的　" + summary).className = "draft";
+            let choice;
+            if (changed && (items || text(value) !== text(latest[key]))) {
+              choice = add("select", "");
+              choice.setAttribute("aria-label", label + "要使用的內容");
+              choice.required = true;
+              choice.add(new Option("雙方都有修改，請選擇", ""));
+              choice.add(new Option("使用最新資料", "latest"));
+              choice.add(new Option("使用我的輸入", "mine"));
+            }
+            pending.push({ selector, property, value, items, choice });
+          }
+          changes.append(row);
+        }
+        if (!changes.childElementCount) changes.textContent = "版本已變更，請重新核對訂單。";
+        const warn = str => {
+          const alert = dialog.querySelector('[role="alert"]');
+          alert.hidden = false;
+          alert.textContent = str;
+          dialog.querySelector("button[type=submit]").hidden = true;
+        };
+        if (latest.orderStatus !== card.dataset.status || latest.orderSource !== card.dataset.orderSource ||
+            latest.groupOrderId !== card.dataset.groupOrderId) {
+          warn("訂單狀態或類別已變更，請先複製要保留的輸入，再重新讀取訂單。");
+        }
+        dialog.querySelector("button").onclick = () => dialog.close();
+        dialog.addEventListener("close", () => dialog.remove(), { once: true });
+        dialog.querySelector("form").onsubmit = event => {
+          event.preventDefault();
+          const index = latestAdminOrders.findIndex(o => o.orderNo === latest.orderNo);
+          const fail = () => warn("目前無法安全帶入修改。請回到草稿，複製要保留的輸入後重新讀取。");
+          if (index < 0 || !card.isConnected) return fail();
+          // Replacing this card must not discard a second open editor.
+          const workflow = card.querySelector(".admin-workflow-editor");
+          if ((!content && card.dataset.contentEditing === "true") ||
+              (!note && adminNoteIsOpen(card)) ||
+              (workflow && workflow !== editor && adminWorkflowIsDirty(workflow))) return fail();
+          const template = document.createElement("template");
+          template.innerHTML = buildAdminOrderCardHtml(latest).trim();
+          const next = template.content.firstElementChild;
+          if (content || note) enterAdminContentEdit(next, latest);
+          const target = next.querySelector(content || note ? ".admin-content-editor" : ".admin-workflow-editor");
+          if (!target) return fail();
+          target.closest("details")?.setAttribute("open", "");
+          for (const { selector, property, value, items, choice } of pending) {
+            if (choice?.value === "latest") continue;
+            if (items) {
+              if (target.dataset.productsEditable !== "true") return fail();
+              target.querySelector(".admin-content-product-list").innerHTML =
+                items.map(item => buildAdminContentProductRow(item)).join("");
+              if (!adminContentItemsEqual(items, getAdminContentEditorItems(next))) return fail();
+            } else {
+              const control = target.querySelector(note ? ".admin-content-admin-note" : selector);
+              if (!control || control.disabled) return fail();
+              control[property] = value;
+              if (control[property] !== value) return fail();
+            }
+          }
+          latestAdminOrders[index] = latest;
+          pendingAdminSnapshotOrderOverlays.delete(latest.orderNo);
+          adminOrderMutationRevision++;
+          card.replaceWith(next);
+          ensureAdminCardExpandedForEditing(next);
+          if (content || note) {
+            updateAdminContentPreview(next);
+            if (target.dataset.shippedOnly !== "true") void startAdminContentCatalogSync();
+          } else adminWorkflowRefreshDirtyState(target);
+          target.querySelector(".admin-content-feedback, .admin-note-feedback, .admin-workflow-feedback").textContent =
+            "已載入核對結果，尚未儲存。請再次確認。";
+          dialog.close();
+          target.scrollIntoView({ block: "nearest" });
+        };
+        document.body.append(dialog);
+        dialog.showModal();
+      }
+
       async function saveAdminContentEdit(card) {
         const editor = card?.querySelector(".admin-content-editor");
         const saveButton = editor?.querySelector(".admin-content-save");
         const feedback = editor?.querySelector(".admin-content-feedback");
-        const order = getLatestAdminOrder(card?.dataset.orderNo);
+        const order = editor?.orderEditBase;
         if (!editor || !saveButton || !feedback || !order) return;
         if (saveButton.disabled) return;
         if (editor.dataset.catalogPending === "true") {
@@ -10044,6 +10195,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
         const payload = {
           action: "adminUpdateOrderContent",
+          editVersion: order.editVersion || "",
           adminSessionToken: String(
             (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
           ).trim(),
@@ -10157,6 +10309,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           });
           diagnosticRequestId = response.diagnosticRequestId || "";
           const result = await response.json();
+          if (result?.errorCode === "ORDER_EDIT_CONFLICT") {
+            diagnosticCode = "ORDER_EDIT_CONFLICT";
+            reviewAdminOrderConflict(card, editor, result.latestOrder);
+            return;
+          }
           if (
             !result ||
             result.ok !== true ||
@@ -10534,6 +10691,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             },
             body: JSON.stringify({
               action: "adminUpdateOrderAdminNote",
+              editVersion: card.dataset.editVersion || "",
               adminSessionToken,
               orderNo,
               adminNote,
@@ -10542,6 +10700,12 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           });
           diagnosticRequestId = response.diagnosticRequestId || "";
           const payload = await response.json();
+          if (payload?.errorCode === "ORDER_EDIT_CONFLICT") {
+            diagnosticCode = "ORDER_EDIT_CONFLICT";
+            adminNoteSetSaving(card, editor, false);
+            reviewAdminOrderConflict(card, editor, payload.latestOrder);
+            return;
+          }
           if (
             !payload ||
             payload.ok !== true ||
@@ -11570,6 +11734,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             },
             body: JSON.stringify({
               action: "adminUpdateOrderWorkflow",
+              editVersion: card.dataset.editVersion || "",
               adminSessionToken,
               orderNo,
               expectedShippingDate: values.expectedShippingDate,
@@ -11581,6 +11746,12 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           });
           diagnosticRequestId = response.diagnosticRequestId || "";
           const payload = await response.json();
+          if (payload?.errorCode === "ORDER_EDIT_CONFLICT") {
+            diagnosticCode = "ORDER_EDIT_CONFLICT";
+            adminWorkflowSetSaving(editor, false);
+            reviewAdminOrderConflict(card, editor, payload.latestOrder);
+            return;
+          }
 
           if (
             !response.ok ||

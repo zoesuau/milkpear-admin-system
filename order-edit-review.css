@@ -1,0 +1,27 @@
+.order-review {
+  width: min(440px, calc(100% - 32px));
+  box-sizing: border-box;
+  max-height: 85vh;
+  max-height: 85dvh;
+  overflow: auto;
+  border: 0;
+  border-radius: 20px;
+  padding: 24px;
+  color: #23352f;
+  background: white;
+  box-shadow: 0 16px 48px #13271e26;
+  text-align: left;
+  font-size: 15px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.order-review::backdrop { background: #18282066; }
+.order-review h2 { font-size: 20px; margin: 0; }
+.order-review p { color: #55635e; margin: 8px 0 16px; }
+.order-review section { padding: 12px 0; border-top: 1px solid #e3eae6; white-space: pre-wrap; }
+.order-review section div { margin-top: 4px; }
+.order-review .draft { color: #236548; }
+.order-review select { width: 100%; margin-top: 8px; min-height: 44px; font: inherit; }
+.order-review footer { display: flex; gap: 10px; margin-top: 12px; }
+.order-review button { flex: 1; min-height: 46px; background: #edf2ef; color: #294538; font: inherit; font-weight: 600; border-radius: 12px; border: 0; cursor: pointer; }
+.order-review button[type=submit] { background: #276447; color: white; }
