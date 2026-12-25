@@ -7884,7 +7884,90 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         return flight.promise;
       }
 
+      let noticeChecking = false;
+      let noticeNextCheck = 0;
+      let noticeTimer;
+      let noticePage = 0;
+      function scheduleLineNoticeCheck() {
+        if (!noticeTimer) noticeTimer = window.setInterval(() => {
+          if (!document.hidden && document.getElementById("order-page-section")?.offsetWidth)
+            void checkLineNotices();
+        }, 120000);
+        if (Date.now() >= noticeNextCheck) void checkLineNotices();
+      }
+
+      // Read separately. Never reload order cards or discard an open draft.
+      async function checkLineNotices(retry, page = noticePage) {
+        const box = document.getElementById("line-notice-status");
+        const token = (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+        if (!box || noticeChecking) return;
+        if (!token) { box.hidden = true; box.replaceChildren(); return; }
+        if (retry && !window.confirm("確認已查核訂單 " + retry.orderNo +
+            "？補發會沿用原通知識別碼。若已另外聯絡客人，請取消。")) return;
+        noticeChecking = true;
+        noticeNextCheck = Date.now() + 60000;
+        const details = document.createElement("details");
+        details.open = !!retry || !!box.querySelector("details[open]");
+        const summary = document.createElement("summary");
+        summary.style.cursor = "pointer";
+        details.append(summary);
+        const button = (parent, text, fn) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = text;
+          b.className = "line-notice-action";
+          b.addEventListener("click", fn);
+          parent.append(b);
+        };
+        const labels = {order_confirmation:"客人下單確認", admin_new_order:"新單群組通知",
+          admin_create_order:"代建群組通知", schedule_notice:"出貨日期", change_notice:"訂單異動",
+          shipment_notice:"寄出通知", cancellation_notice:"取消通知"};
+        const states = {retry:"暫時失敗，排程會補發", sending:"正在確認發送結果",
+          accepted:"LINE 已受理，等待更新紀錄", queued:"等待排程處理",
+          changed:"訂單或收件資料已變動，已停止補發", expired:"已超過安全重試時間，請人工核對"};
+        try {
+          box.querySelectorAll("button").forEach(b => b.disabled = true);
+          const payload = retry ? {action:"adminRetryLineNotice", noticeId:retry.id, tries:retry.tries, confirm:true}
+                                : {action:"adminListLineNotices"};
+          const response = await fetchWithTimeout(GAS_ORDERS_API_URL, {
+            method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"},
+            body:JSON.stringify({...payload, page, adminSessionToken:token})
+          }, 20000, true);
+          const result = await response.json();
+          if (!result.ok || !Array.isArray(result.notices)) throw Error("NOTICE_READ");
+          noticePage = result.page;
+          box.hidden = result.total === 0;
+          summary.textContent = "LINE 通知有 " + result.total + " 筆待確認";
+          for (const n of result.notices) {
+            const row = document.createElement("div");
+            const reason = n.http && n.http !== 409 ? "發送失敗，請先排除原因" : "結果不明，請先查核";
+            const title = document.createElement("span");
+            title.textContent = n.orderNo + " · " + (labels[n.kind] || "訂單通知");
+            const message = document.createElement("span");
+            message.textContent = (states[n.state] || reason) + (n.http ? " (" + n.http + ")" : "");
+            row.append(title, message);
+            if (n.canRetry) button(row, "查核後補發", () => checkLineNotices(n));
+            details.append(row);
+          }
+          if (noticePage) button(details, "上一頁", () => checkLineNotices(null, noticePage - 1));
+          if (result.total > (noticePage + 1)*30) button(details, "下一頁", () => checkLineNotices(null, noticePage + 1));
+        } catch {
+          box.hidden = false;
+          summary.textContent = retry ? "補發結果尚未確認，請先重新查詢" : "暫時無法查詢 LINE 通知";
+          details.open = true;
+        } finally {
+          noticeChecking = false;
+          button(details, "重新查詢", () => checkLineNotices());
+          box.replaceChildren(details);
+          if (token !== (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) {
+            box.hidden = true;
+            box.replaceChildren();
+          }
+        }
+      }
+
       function renderAdminOrders(adminOrders) {
+        scheduleLineNoticeCheck();
         const cardsContainer = document.getElementById("cards-container");
 
         if (!cardsContainer || !Array.isArray(adminOrders)) {

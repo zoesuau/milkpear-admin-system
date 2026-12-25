@@ -15,7 +15,7 @@
     <link rel="preload" as="script" href="./admin-mutation-recovery.js?v=20261019-label-fields-v1" />
     <link rel="preload" as="script" href="./admin-early-startup.js?v=20261129-v1" />
     <link rel="preload" as="script" href="./admin-session-storage.js?v=20261128-explicit-signout-v1" />
-    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=edit-version-20261225" />
+    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=line-retry-20261225" />
     <link rel="preload" as="style" href="./admin-style.d5f1793a3881976f.css" />
     <script src="./customer-config.js?v=20261027-settings-spacing-production-v2"></script>
     <script src="./admin-session-storage.js?v=20261128-explicit-signout-v1"></script>
@@ -123,6 +123,17 @@
         </div>
       </div>
     <section id="order-page-section">
+      <style>
+        #line-notice-status {margin:12px auto;padding:12px 16px;border-radius:12px;background:#fff4dd;color:#70420c;line-height:1.65;overflow-wrap:anywhere}
+        #line-notice-status summary {font-weight:700}
+        #line-notice-status details {border:0;margin:0;padding:0}
+        #line-notice-status details div {padding:10px 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+        #line-notice-status details div span {display:block}
+        #line-notice-status details div span:first-child {flex:1 0 100%;font-weight:600}
+        #line-notice-status details div + div {border-top:1px solid #ebdabc}
+        #line-notice-status .line-notice-action {margin:4px 6px;padding:8px 14px;min-height:44px;background:#fff;color:#70420c;border:1px solid #bc995e;border-radius:9px;font:inherit;cursor:pointer}
+      </style>
+      <aside id="line-notice-status" aria-live="polite" hidden></aside>
       <div
         class="gas-test-panel hidden"
         id="adminStatusPanel"
@@ -1835,7 +1846,7 @@
     <link rel="stylesheet" href="./order-edit-review.css?v=20261225">
     <link rel="stylesheet" href="./variant-editor-20261211.css?v=photo-save-1">
     <script src="./variant-editor-20261211.js?v=catalog-v14-20261220"></script>
-    <script src="./admin-app.variants-20261211.js?v=edit-version-20261225"></script>
+    <script src="./admin-app.variants-20261211.js?v=line-retry-20261225"></script>
     <script src="./blackcat-pdf-layout.js?v=20261102-short-label-phone-left-v1"></script>
     <script src="./blackcat-shipping.js?v=20261219-print-pdf-v1"></script>
     <script src="./blackcat-pdf-timing.js?v=20261019-inline-start-v1"></script>
