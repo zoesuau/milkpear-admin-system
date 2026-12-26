@@ -13415,6 +13415,51 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         return dates;
       }
 
+      // 共用兩個選單的排序與標籤，保留各頁原有的日期歸屬和篩選值。
+      function syncShippingDateOptions(select, counts, selected, { all, pending, custom, undated, emptyLabel }) {
+        const today = getTaipeiToday();
+        const dateLabel = date => {
+          const [year, month, day] = date.split("-").map(Number);
+          const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+          const label = date.slice(0, 4) === today.slice(0, 4)
+            ? month + "/" + day : date.replaceAll("-", "/");
+          return label + " 週" + "日一二三四五六"[weekday];
+        };
+        const dates = [...counts.keys()].filter(date => date !== undated && counts.get(date) > 0).sort();
+        const options = [new Option("全部日期", all)];
+        const addDate = date => options.push(new Option(
+          dateLabel(date) + "（" + counts.get(date) + "）" + (date < today ? " 已過" : ""), date
+        ));
+        dates.filter(date => date >= today).forEach(addDate);
+        if (counts.get(undated) > 0) {
+          options.push(new Option("未安排日期（" + counts.get(undated) + "）", pending));
+        }
+        const pastStart = options.length;
+        dates.filter(date => date < today).reverse().forEach(addDate);
+        const pastEnd = options.length;
+        options.push(new Option("自定區間…", custom));
+
+        // 快捷鍵選到空日或同步後最後一張移走時，保留原篩選，避免誤顯示成全部日期。
+        const available = options.some(option => option.value === selected);
+        if (!available) {
+          const label = emptyLabel || (selected === pending ? "未安排日期"
+            : /^\d{4}-\d{2}-\d{2}$/.test(selected) ? dateLabel(selected) : "選擇出貨日期");
+          const hint = new Option(label, "");
+          hint.hidden = true;
+          hint.disabled = true;
+          options.push(hint);
+        }
+        if (options.length !== select.options.length || options.some((opt, i) =>
+            opt.value !== select.options[i].value || opt.text !== select.options[i].text)) {
+          if (pastEnd > pastStart) {
+            options.splice(pastEnd, 0, document.createElement("hr"));
+            options.splice(pastStart, 0, document.createElement("hr"));
+          }
+          select.replaceChildren(...options);
+        }
+        select.value = available ? selected : "";
+      }
+
       function syncShippingManifestDateSelect() {
         const select = document.getElementById("shippingManifestDateSelect");
         if (!select || document.getElementById("shipping-print-page-section")?.style.display === "none") return;
@@ -13428,21 +13473,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         for (const date of dates.values()) counts.set(date, (counts.get(date) || 0) + 1);
         const selected = ["custom", "all", "pending"].includes(shippingManifestDateMode)
           ? shippingManifestDateMode : getShippingManifestDateRange().startDate;
-        if (selected && /^\d{4}-\d{2}-\d{2}$/.test(selected) && !counts.has(selected)) counts.set(selected, 0);
-        const year = getTaipeiToday().slice(0,4);
-        const options = [new Option("全部日期", "all")];
-        for (const date of [...counts.keys()].filter(Boolean).sort()) {
-          const label = date.slice(0,4) === year
-            ? Number(date.slice(5,7)) + "/" + Number(date.slice(8)) : date.replaceAll("-", "/");
-          options.push(new Option(label + "（" + counts.get(date) + "）", date));
-        }
-        options.push(new Option("未安排日期（" + (counts.get("") || 0) + "）", "pending"),
-          new Option("自定區間…", "custom"));
-        if (options.length !== select.length || options.some((opt,i) =>
-            opt.value !== select.options[i].value || opt.text !== select.options[i].text)) {
-          select.replaceChildren(...options);
-        }
-        select.value = selected;
+        syncShippingDateOptions(select, counts, selected, {
+          all: "all", pending: "pending", custom: "custom", undated: "",
+          emptyLabel: shippingManifestDateMode === "today" ? "今天"
+            : shippingManifestDateMode === "tomorrow" ? "明天" : "",
+        });
       }
 
       function selectShippingManifestDate(value) {
@@ -14817,6 +14852,8 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                     ? "目前條件沒有可列印的訂單，請清除搜尋或調整寄件人篩選。"
                     : isPendingDateMode
                       ? "目前沒有待排出貨日期的訂單。"
+                      : shippingManifestDateMode === "today" ? "今日無出貨訂單。"
+                      : shippingManifestDateMode === "tomorrow" ? "明日無出貨訂單。"
                       : "此日期沒有出貨訂單，請改選日期。"
                 : "宅配單號等待同步，完成前暫停列印…";
         summary.innerHTML = `
@@ -14854,6 +14891,8 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                   ? "目前沒有待排出貨日期的訂單"
                   : isRangeMode
                   ? "此日期區間沒有出貨訂單"
+                  : shippingManifestDateMode === "today" ? "今日無出貨訂單"
+                  : shippingManifestDateMode === "tomorrow" ? "明日無出貨訂單"
                   : "此日期沒有出貨訂單";
           tbody.innerHTML = "";
           if (printButton) printButton.disabled = true;
@@ -17278,8 +17317,8 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
       function getOrderDropdownDate(order) {
         const status = String(order.orderStatus || '').trim();
-        const value = status === '已寄出' && order.actualShippingDate
-          ? order.actualShippingDate : order.expectedShippingDate;
+        const actual = String(order.actualShippingDate || '').trim();
+        const value = status === '已寄出' && actual ? actual : order.expectedShippingDate;
         const date = normalizeAdminDateValue(value || '');
         return date && adminWorkflowIsValidDate(date) ? date : '';
       }
@@ -17309,16 +17348,9 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         if (!complete) return;
         const selected = getSelectedOrderDropdownDate();
         const counts = buildOrderDropdownDateCounts(latestAdminOrders);
-        if (/^\d{4}-\d{2}-\d{2}$/.test(selected) && !counts.has(selected)) counts.set(selected, 0);
-        const year = getTaipeiToday().slice(0,4);
-        const dateLabel = date => date.slice(0,4) === year
-          ? `${Number(date.slice(5,7))}/${Number(date.slice(8,10))}` : date.replaceAll('-','/');
-        const option = (value,label) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`;
-        select.innerHTML = option('全部','全部日期') + [...counts.keys()].filter(k=>k!=='未安排').sort()
-          .map(date=>option(date,`${dateLabel(date)}（${counts.get(date)}）`)).join('')
-          + option('未安排',`未安排日期（${counts.get('未安排') || 0}）`)
-          + option('自訂','自訂日期區間…');
-        select.value = selected;
+        syncShippingDateOptions(select, counts, selected, {
+          all: "全部", pending: "未安排", custom: "自訂", undated: "未安排",
+        });
         document.getElementById('orderStatusSelect').value = currentFilterStatus;
         document.getElementById('orderSourceSelect').value = currentNotificationFilter;
         document.getElementById('orderSourceSelect').querySelector('option[value="group"]').hidden = !GROUP_ORDERS_ENABLED;
