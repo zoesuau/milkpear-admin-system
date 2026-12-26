@@ -103,7 +103,7 @@
         !window.AdminDirectResponse?.enabledFor?.(action)) throw Error("SHIPPING_READ_SERVICE_NOT_READY");
     const response = isRead && window.AdminDirectResponse?.enabledFor?.(action)
       ? await window.AdminDirectResponse.request(options, 30000)
-      : await fetch(GAS_ORDERS_API_URL, options);
+      : await (typeof seasonFetch==="function" ? seasonFetch : fetch)(GAS_ORDERS_API_URL, options);
     let result;
     try { result = await response.json(); }
     catch (_) { throw new Error(response.status === 401 ? "ADMIN_SESSION_REQUIRED" : response.status === 403 ? "BLACKCAT_ACCESS_DENIED" : "BLACKCAT_SERVICE_UNAVAILABLE"); }

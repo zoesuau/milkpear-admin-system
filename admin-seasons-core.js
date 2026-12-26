@@ -70,30 +70,43 @@
   }
   function preview(s, definition, orders, digest) {
     s = state(s); var season = normalizeSeason(definition); validateOrders(orders);
-    var archived = index(s), rows = [], reasons = {unscheduled: 0, crossesSeason: 0, unfinished: 0, notificationPending: 0, amountInvalid: 0, groupIncomplete: 0, alreadyArchived: 0, outsideSeason: 0};
-    var groups = Object.create(null);
-    orders.forEach(function (o) { if (o.groupOrderId) (groups[o.groupOrderId] || (groups[o.groupOrderId] = [])).push(o); });
-    orders.forEach(function (o) {
+    var archived = index(s), reasons = {unscheduled: 0, crossesSeason: 0, alreadyArchived: 0, outsideSeason: 0};
+    // Closing a season is a change of view only. Never synthesize shipment,
+    // payment or notification events to make an order eligible.
+    var rows = orders.map(function (o) {
       var r = range(o), reason = '';
       if (archived[o.orderNo]) reason = 'alreadyArchived';
       else if (!r) reason = 'unscheduled';
       else if (r.end < season.start || r.start > season.end) reason = 'outsideSeason';
       else if (r.start < season.start || r.end > season.end) reason = 'crossesSeason';
-      else if (!['已寄出', '已取消'].includes(o.orderStatus)) reason = 'unfinished';
-      else if (['pending_send', 'failed', 'manual_required', 'review_required'].includes(o.notificationStatus)) reason = 'notificationPending';
-      else if (money(o.finalAmount) == null) reason = 'amountInvalid';
-      rows.push({order: o, reason: reason});
-    });
-    var byId = Object.create(null); rows.forEach(function (r) { byId[r.order.orderNo] = r; });
-    // Keep a whole group in operations if any child still requires attention
-    // or belongs to another season. Do not archive a partial settlement group.
-    Object.keys(groups).forEach(function (key) {
-      if (groups[key].some(function (o) { return !!byId[o.orderNo].reason; })) groups[key].forEach(function (o) { if (!byId[o.orderNo].reason) byId[o.orderNo].reason = 'groupIncomplete'; });
+      return {order: o, reason: reason};
     });
     rows.forEach(function (r) { if (r.reason) reasons[r.reason]++; });
     var eligible = rows.filter(function (r) { return !r.reason; }).map(function (r) { return copy(r.order); }).sort(function (a, b) { return a.orderNo.localeCompare(b.orderNo); });
     var held = rows.filter(function (r) { return r.reason && !['outsideSeason', 'alreadyArchived'].includes(r.reason); }).map(function (r) { return {order: copy(r.order), reason: r.reason}; });
-    return {season: season, revision: s.revision, sourceCount: orders.length, eligible: eligible, held: held, reasons: reasons, summary: total(eligible), previewHash: digest(canonical({revision: s.revision, season: season, orders: orders.slice().sort(function (a, b) { return a.orderNo.localeCompare(b.orderNo); })}))};
+    var groups = Object.create(null);
+    rows.forEach(function (r) {
+      var key = r.order.groupOrderId;
+      if (key) groups[key] = (groups[key] || 0) | (r.reason ? 1 : 2);
+    });
+    var splitGroups = Object.keys(groups).filter(function (k) { return groups[k] === 3; }).length;
+    return {splitGroups: splitGroups, season: season, revision: s.revision, sourceCount: orders.length, eligible: eligible, held: held, reasons: reasons, summary: total(eligible), previewHash: digest(canonical({revision: s.revision, season: season, orders: orders.slice().sort(function (a, b) { return a.orderNo.localeCompare(b.orderNo); })}))};
+  }
+  function workspaceScope(rawState) {
+    var s = state(rawState), archived = index(s), cutoff = '', closed = new Set();
+    s.archives.forEach(function (a) { if (a.status === 'archived') closed.add(a.seasonId); });
+    s.seasons.forEach(function (d) { if (closed.has(d.id) && d.end > cutoff) cutoff = d.end; });
+    var current = s.seasons.filter(function (d) { return d.start > cutoff && !closed.has(d.id); })
+      .sort(function (a,b) { return a.start.localeCompare(b.start); })[0];
+    // Until the first close (or after full undo), do not hide existing cards.
+    function bucket(order) {
+      if (archived[order.orderNo]) return 'archived';
+      if (!cutoff) return 'current';
+      var r = range(order);
+      if (!r || r.start <= cutoff || (current && (r.start < current.start || r.end > current.end))) return 'review';
+      return 'current';
+    }
+    return {cutoff: cutoff, current: cutoff && current || null, bucket: bucket};
   }
   function createService(repository, options) {
     var digest = options.digest, now = options.now || function () { return new Date().toISOString(); };
@@ -156,6 +169,8 @@
           if (!p.eligible.length) fail('SEASON_ARCHIVE_EMPTY');
           var id = input.operationId.replace(/^op_/, 'archive_'), data = {schemaVersion: 1, seasonId: season.id, season: season, orders: p.eligible};
           var a = {id: id, seasonId: season.id, status: 'archived', archivedAt: now(), archivedBy: actor.uid, count: p.eligible.length, summary: p.summary, checksum: digest(canonical(data)), orderNos: p.eligible.map(function (o) { return o.orderNo; })};
+          a.groupIds = Array.from(new Set(p.eligible.map(function (o) { return o.groupOrderId; }).filter(Boolean))).sort();
+          if (options.beforeClose) options.beforeClose(a);
           // Immutable content is verified before a single registry publication.
           // Lost replies reuse the receipt; orphaned preparation never hides data.
           repository.writeArchive(id, data); verifyArchive(a);
@@ -190,7 +205,7 @@
         var totalPages = Math.max(1, Math.ceil(rows.length / size)); page = Math.min(page, totalPages);
         return {revision: s.revision, orders: rows.slice((page - 1) * size, page * size), totalCount: rows.length, page: page, pageSize: size, totalPages: totalPages, complete: input.exportAll === true, summary: total(rows)};
       },
-      activeOrders: function (actor) { authorized(actor); var s = read(), membership = index(s), orders = repository.readOrders(); validateOrders(orders); return orders.filter(function (o) { return !membership[o.orderNo]; }); },
+      activeOrders: function (actor) { authorized(actor); var scope = workspaceScope(read()), orders = repository.readOrders(); validateOrders(orders); return orders.filter(function (o) { return scope.bucket(o) === "current"; }); },
       assertMutable: function (actor, orderNos) { authorized(actor); var membership = index(read()); if (orderNos.some(function (id) { return !!membership[id]; })) fail('SEASON_ORDER_ARCHIVED'); return true; }
     });
   }
@@ -199,6 +214,6 @@
     function cell(v) { var s = String(v == null ? '' : v); if (/^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; }
     return '\uFEFF' + [columns.map(function (c) { return cell(c[1]); }).join(',')].concat(orders.map(function (o) { return columns.map(function (c) { return cell(o[c[0]]); }).join(','); })).join('\r\n') + '\r\n';
   }
-  root.SeasonArchiveCore = Object.freeze({createService: createService, preview: preview, normalizeSeason: normalizeSeason, emptyState: emptyState, validateState: state, canonical: canonical, date: date, range: range, csv: csv, columns: columns});
+  root.SeasonArchiveCore = Object.freeze({workspaceScope: workspaceScope, createService: createService, preview: preview, normalizeSeason: normalizeSeason, emptyState: emptyState, validateState: state, canonical: canonical, date: date, range: range, csv: csv, columns: columns});
   if (typeof module !== 'undefined' && module.exports) module.exports = root.SeasonArchiveCore;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

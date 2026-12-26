@@ -3,11 +3,12 @@
  * No orders are rendered or persisted here; OAuth callbacks use their own path. */
 (function (root) {
   'use strict';
+  const seasonal = root.location.hostname === 'order.test';
   const config = root.ORDER_SYSTEM_CONFIG || {};
   if (config.productId !== 'farm-order-fulfillment' || config.customerId !== 'sanheyuan' ||
       config.environment !== 'production' || config.features?.adminOrderSnapshot !== true ||
       config.features?.adminStartupWorkspace !== true || !config.gasApiUrl ||
-      !root.AdminDirectResponse?.enabledFor?.('adminReadOrderSnapshot') ||
+      !root.AdminDirectResponse?.enabledFor?.(seasonal ? 'adminReadOrders' : 'adminReadOrderSnapshot') ||
       typeof root.createAdminSessionStorage !== 'function') return;
 
   const namespace = [config.productId, config.customerId, config.environment].join(':');
@@ -22,7 +23,7 @@
     const mode = params.get('startupWorkspace');
     if (mode === '0' || (mode !== '1' && sessionStorage.getItem('sanheyuan:startup-workspace:v1') === '0')) return false;
     // A pending business operation must be reconciled by the ordinary app.
-    return !['pending-admin-create-v1', 'pending-admin-group-create-v1', 'pending-order-mutation-v1']
+    return !['pending-shipment-v1', 'pending-admin-create-v1', 'pending-admin-group-create-v1', 'pending-order-mutation-v1']
       .some(key => sessionStorage.getItem(namespace + ':' + key));
   }
   function cleanup() {
@@ -48,7 +49,7 @@
     const token = String(storage.getItem(tokenKey) || '').trim();
     if (!token || storage.isSignedOut) return;
     controller = new AbortController();
-    const requestId = 'adminReadOrderSnapshot_' + crypto.randomUUID().replace(/-/g, '');
+    const requestId = (seasonal ? 'adminReadOrders_' : 'adminReadOrderSnapshot_') + crypto.randomUUID().replace(/-/g, '');
     const startedAt = Date.now();
     root.adminStartupFlow = root.adminStartupFlow || root.AdminDiagnostics?.beginFlow?.('startup');
     root.AdminDiagnostics?.bindRequestToFlow?.(requestId, root.adminStartupFlow);
@@ -58,7 +59,8 @@
     // cannot become an unhandled rejection. Consumption rethrows it unchanged.
     const outcome = root.AdminDirectResponse.request({
       method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, signal: controller.signal,
-      body: JSON.stringify({action: 'adminReadOrderSnapshot', adminSessionToken: token,
+      body: JSON.stringify(seasonal ? {action:'adminReadOrders',seasonView:'v1',scope:'current',adminSessionToken:token,requestId} :
+        {action: 'adminReadOrderSnapshot', adminSessionToken: token,
         requestId, requiredVersion: '', knownVersion: '', knownChunks: []}),
     }, budgetMs).then(response => ({response}), error => ({error}));
     entry = {token, requestId, startedAt, outcome};
