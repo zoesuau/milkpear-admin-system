@@ -59,7 +59,7 @@
     // cannot become an unhandled rejection. Consumption rethrows it unchanged.
     const outcome = root.AdminDirectResponse.request({
       method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, signal: controller.signal,
-      body: JSON.stringify(seasonal ? {action:'adminReadOrders',seasonView:'v1',scope:'current',adminSessionToken:token,requestId} :
+      body: JSON.stringify(seasonal ? {action:'adminReadOrders',seasonView:'v1',scope:'active',adminSessionToken:token,requestId} :
         {action: 'adminReadOrderSnapshot', adminSessionToken: token,
         requestId, requiredVersion: '', knownVersion: '', knownChunks: []}),
     }, budgetMs).then(response => ({response}), error => ({error}));

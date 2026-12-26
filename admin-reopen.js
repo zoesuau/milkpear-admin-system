@@ -5,7 +5,7 @@
   const cfg = root.ORDER_SYSTEM_CONFIG;
   if (!cfg?.features?.adminSeasonPreparation || !cfg.features.adminStartupWorkspace) return;
   const ns = [cfg.productId, cfg.customerId, cfg.environment].join(':') + ':';
-  const key = ns + 'reopen-v1', owner = ns + 'admin-persistent-session-v1';
+  const key = ns + 'reopen-active-v1', owner = ns + 'admin-persistent-session-v1';
   const lifetime = 5 * 60 * 1000, limit = 12;
   const statuses = ['已安排出貨','已寄出','待確認','已排程','已確認','待出貨','待處理','已出貨','已取消'];
   const encode = s => new TextEncoder().encode(s);
@@ -58,11 +58,12 @@
     try { localStorage.removeItem(key); } catch { /* unavailable */ }
   }
   function summary(order) {
-    const date = String(order.expectedShippingDate || '').replaceAll('/','-');
+    const actual = order.orderStatus === '已寄出' && String(order.actualShippingDate || '').trim();
+    const date = root.getAdminExpectedDateLabel(actual || order.expectedShippingDate);
     const boxes = Number(order.totalBoxes);
     return {
       suffix: String(order.orderNo).match(/[A-Za-z0-9]{4}$/)?.[0] || '••••',
-      date: /^\d{4}-\d\d-\d\d$/.test(date) ? date : '日期待確認',
+      date: date || '日期待確認',
       boxes: Number.isSafeInteger(boxes) && boxes>0 && boxes<=9999 ? boxes : null,
       status: statuses.includes(order.orderStatus) ? order.orderStatus : '待同步'
     };
@@ -70,7 +71,7 @@
   async function save(orders, ticket) {
     try {
       if (!ticket || ticket.epoch!==generation || !ownerOf(ticket.token)) return;
-      const rows = orders.filter(o=>o.orderStatus!=='已取消').slice(0,limit).map(summary);
+      const rows = orders.filter(o=>String(o.orderStatus || '').trim()!=='已取消').slice(0,limit).map(summary);
       if (!rows.length) { forget(); return; }
       const seq = ++generation, stamp = Date.now();
       const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -94,11 +95,11 @@
     if (typeof HTMLDialogElement==='undefined' || !HTMLDialogElement.prototype.showModal) return;
     const box = element('dialog');
     box.id = 'reopenPreview';
-    box.setAttribute('aria-label','上次同步的本季訂單，僅供預覽');
+    box.setAttribute('aria-label','上次同步的未封存訂單，僅供預覽');
     box.addEventListener('cancel',e=>e.preventDefault());
     const wrap = element('section');
     const heading = element('header');
-    heading.append(element('h1','本季訂單'),element('span','唯讀預覽'));
+    heading.append(element('h1','未封存訂單'),element('span','唯讀預覽'));
     const clock = new Date(stamp).toTimeString().slice(0,5);
     const note = element('p','上次同步 '+clock+' · 正在更新，完成後才能改單或出貨。');
     note.setAttribute('role','status');
@@ -109,7 +110,7 @@
       const title = element('strong','訂單 ···· '+row.suffix);
       if (!list.childElementCount) title.setAttribute('elementtiming','order-preview');
       const details = element('div');
-      details.append(title,element('small','預計出貨　'+row.date));
+      details.append(title,element('small',(row.status==='已寄出'?'出貨日期　':'預計出貨　')+row.date));
       li.append(details,element('span',row.boxes ? row.boxes+' 盒' : '—'),element('b',row.status));
       list.append(li);
     }

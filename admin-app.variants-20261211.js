@@ -2202,7 +2202,7 @@
       let adminSeasonViewMode = "";
       // The server enforces eligibility and checks revision and preview again under lock.
       const seasonViewEnabled = ORDER_SYSTEM_CONFIG.features?.adminSeasonPreparation === true;
-      let seasonScope = "current", seasonReadId = 0, seasonRevision = -1;
+      let seasonReadId = 0, seasonRevision = -1, seasonReloading = 0;
       let seasonClockOffset = 0;
       // A cached row is never a card or a source for a write. Keep the startup
       // barrier in place even if the dialog goes away or storage is unavailable.
@@ -2253,12 +2253,12 @@
         let status = document.getElementById("seasonDraft");
         if (!status) {
           status=document.createElement("p"); status.id="seasonDraft"; status.setAttribute("role","alert");
-          document.getElementById("seasonScope")?.after(status);
+          document.getElementById("adminCardListScroll")?.before(status);
         }
         status.textContent=text;
       }
       async function checkSeasonRevision() {
-        if (!seasonViewEnabled || !adminInitialOrdersReady || seasonCheckPending) return;
+        if (!seasonViewEnabled || !adminInitialOrdersReady || seasonCheckPending || seasonReloading) return;
         const storage=window.AdminSessionStorage || sessionStorage;
         const token=storage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
         if (!token) return;
@@ -2283,12 +2283,14 @@
         document.addEventListener("visibilitychange",()=>{if(!document.hidden)void checkSeasonRevision();});
         setInterval(()=>{if(!document.hidden)void checkSeasonRevision();},30000);
       }
-      async function readSeasonCards(scope = seasonScope, fresh = false) {
+      async function readSeasonCards(fresh = false) {
+        // A legacy subset cannot stand in for a complete unarchived workspace.
+        const scope = "active";
         const request = ++seasonReadId;
         const storage = window.AdminSessionStorage || sessionStorage;
         const token = storage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
         if (!token) return null;
-        const early = seasonRevision<0 && !fresh && scope==="current" && window.AdminEarlyStartupRead?.take?.({
+        const early = seasonRevision<0 && !fresh && window.AdminEarlyStartupRead?.take?.({
           token, eligible:true, mutationRevision:adminOrderMutationRevision
         });
         const requestId = early?.requestId || "adminReadOrders_"+crypto.randomUUID().replace(/-/g,"");
@@ -2306,8 +2308,12 @@
         }
         if (!response.ok || data.ok!==true || data.snapshotStale || data.action!=="adminReadOrders" || data.requestId!==requestId ||
             data.seasonView!=="v1" || data.scope!==scope || !Array.isArray(data.orders) ||
-            data.orders.length!==data.totals?.[scope] || data.orders.some(o=>!o || typeof o.orderNo!=="string" || !o.orderNo.trim()) ||
-            new Set(data.orders.map(o=>o.orderNo)).size!==data.orders.length ||
+            data.orders.length!==data.totals?.active ||
+            !Number.isSafeInteger(data.totals.current) || data.totals.current<0 ||
+            !Number.isSafeInteger(data.totals.review) || data.totals.review<0 ||
+            data.totals.active!==data.totals.current+data.totals.review ||
+            data.orders.some(o=>!o || typeof o.orderNo!=="string" || !o.orderNo.trim()) ||
+            new Set(data.orders.map(o=>o.orderNo.trim())).size!==data.orders.length ||
             !Number.isInteger(data.revision) || data.revision<0 || data.revision<seasonRevision) throw Error("SEASON_READ_FAILED");
         if (data.revision!==seasonRevision && seasonRevision>=0 && adminOrderViewHasDraft()) {
           holdSeasonDraft(); return null;
@@ -2318,48 +2324,41 @@
         seasonRevision = data.revision;
         seasonRefreshNeeded = false;
         document.getElementById("seasonDraft")?.remove();
-        seasonScope = scope;
-        let bar = document.getElementById("seasonScope");
-        if (!bar) {
-          bar = document.createElement("div");
-          bar.id = "seasonScope"; bar.className = "admin-card-view-switch";
-          bar.setAttribute("aria-label","訂單期間");
-          bar.setAttribute("role","group");
-          document.getElementById("adminCardListScroll").before(bar);
-        }
-        bar.replaceChildren();
-        for (const [key,label] of [["current",data.season?.name || (data.cutoff ? "本季" : "作業中")],["review","日期待確認／其他期間"]]) {
-          if (!data.cutoff && key==="review") continue;
-          const button = document.createElement("button");
-          button.type = "button"; button.textContent = label + "（" + data.totals[key] + "）";
-          button.className = "admin-card-view-button";
-          button.setAttribute("aria-pressed",String(key === scope));
-          button.dataset.scope = key; button.disabled = key === scope;
-          button.onclick = () => {
-            if (adminOrderViewHasDraft() || selectedOrderNos.size) return setAdminSearchStatus("請先完成編輯或取消勾選。",true);
-            void reloadSeasonCards(key);
-          };
-          bar.appendChild(button);
-        }
         const verifiedOrders = attachAdminOrderSnapshotReadMeta(data.orders,{version:"season-"+data.revision+"-"+scope});
-        if (scope==="current") window.AdminReopen?.accepted(verifiedOrders,token,response.transportTiming?.elapsedMs);
+        window.AdminReopen?.accepted(verifiedOrders,token,response.transportTiming?.elapsedMs);
         return verifiedOrders;
       }
-      async function reloadSeasonCards(scope = "current", fresh = false) {
-        ++seasonReadId; ++adminOrderQueryRequestId; ++adminOrderMutationRevision;
+      async function reloadSeasonCards(fresh = false) {
+        // A write or a season change invalidates the old rows and page numbers.
+        ++seasonReloading;
+        const request = seasonReadId + 1; ++adminOrderQueryRequestId; ++adminOrderMutationRevision;
         selectedOrderNos.clear(); adminLoginOrderBootstrap = null;
         adminPendingCompleteWorkspace = null; latestAdminOrders = [];
-        document.getElementById("cards-container").replaceChildren();
+        const status = document.createElement("div");
+        status.className = "status-msg";
+        status.setAttribute("role", "status");
+        status.textContent = "正在更新訂單…";
+        document.getElementById("cards-container").replaceChildren(status);
+        updateAdminPagination(0);
+        document.getElementById("orderFilterResult").textContent = "";
         try {
-          const orders = await readSeasonCards(scope,fresh);
-          if (!orders) return;
+          const orders = await readSeasonCards(fresh);
+          if (!orders) {
+            if (request !== seasonReadId) return;
+            throw Error("SEASON_READ_FAILED");
+          }
           adminOrderWorkspaceComplete = true; adminCurrentPage = 1;
           if (!renderAdminOrders(orders)) throw Error("SEASON_RENDER_FAILED");
           updateStatsCounters(); handleBatchCheckChange(); updateNotifyButton();
           return true;
         } catch {
+          if (request !== seasonReadId) return;
           seasonRefreshNeeded = true;
-          setAdminSearchStatus("訂單清單未能更新，請重新讀取。",true);
+          adminOrderPageNeedsRefresh = true;
+          status.textContent = "訂單清單未能更新，請重新讀取。";
+          setAdminSearchStatus(status.textContent,true);
+        } finally {
+          --seasonReloading;
         }
       }
       const seasonChannel = seasonViewEnabled && typeof BroadcastChannel === "function"
@@ -2403,7 +2402,7 @@
             });
             await load("link", "admin-seasons.css?v=season-phase1-20261226");
             await load("script", "admin-seasons-core.js?v=season-phase1-20261226");
-            await load("script", "admin-seasons.js?v=v5-fix-20261226");
+            await load("script", "admin-seasons.js?v=active-20261226");
           })().catch(error => { adminSeasonModuleFlight = null; throw error; });
           await adminSeasonModuleFlight;
           if (openId !== adminSeasonOpenId || String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "") !== token) return;
@@ -7718,7 +7717,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
 
       async function fetchAdminOrdersFromGas(options = {}) {
-        if (seasonViewEnabled) return readSeasonCards(seasonScope,!!options.forceReload);
+        if (seasonViewEnabled) return readSeasonCards(!!options.forceReload);
         const requestId = String(
           options.requestId || createAdminDiagnosticRequestId("adminReadOrders"),
         ).slice(0, 160);
@@ -7732,7 +7731,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
 
       async function fetchInitialAdminOrdersWithRecovery(options = {}) {
-        if (seasonViewEnabled) return readSeasonCards("current");
+        if (seasonViewEnabled) return readSeasonCards();
         const combinedResponse = !!adminLoginOrderBootstrap;
         // A combined response retains the mode requested before LINE auth. For
         // an existing session, read the full workspace directly in one request.
@@ -8393,6 +8392,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           Object.defineProperty(visibleAdminOrders, "adminReadMeta", { value: adminOrderReadMeta, configurable: true });
           latestAdminOrders = visibleAdminOrders;
           if (visibleAdminOrders.length === 0) {
+            syncOrderDropdowns(0);
             cardsContainer.innerHTML = `
               <div class="status-msg">
                 目前沒有符合條件的訂單
@@ -8475,7 +8475,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       const ADMIN_LIVE_SYNC_INTERVAL_MS = 3000;
 
       function canRunAdminLiveOrderSync() {
-        return ADMIN_ORDER_SNAPSHOT_CLIENT_ENABLED && (adminInitialOrdersReady || (adminInitialOrderLoadSettled && adminNetworkRecoveryPending === "orders")) &&
+        return !seasonReloading && ADMIN_ORDER_SNAPSHOT_CLIENT_ENABLED && (adminInitialOrdersReady || (adminInitialOrderLoadSettled && adminNetworkRecoveryPending === "orders")) &&
           !adminAuthBlocksDataLoad && document.visibilityState !== "hidden" &&
           !adminBrowserIsOffline() && !adminCompleteWorkspacePromise && (!adminOrderSnapshotReadPromise || !adminOrderWorkspaceComplete) &&
           !hasAdminOrderPageRequestForCurrentSession() &&
@@ -8752,6 +8752,15 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         return selectedState
           ? optionsHtml
           : `<option value=""></option>${optionsHtml}`;
+      }
+
+      // Same date and range rules as the season archive. A requested batch
+      // alone is not an assigned shipping date.
+      function getAdminExpectedDateLabel(value) {
+        const parts = String(value || "").trim().split(/\s*(?:～|~|至)\s*/).map(normalizeAdminDateValue);
+        if (parts.length > 2 || parts.some(d => !d || !adminWorkflowIsValidDate(d) ||
+            d < "2000-01-01" || d > "2199-12-31") || (parts.length === 2 && parts[0] > parts[1])) return "";
+        return parts.join("～");
       }
 
       function getAdminCardShippingDateMeta({
@@ -9192,6 +9201,9 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           actualShippingDate,
           requestedShippingBatchLabel,
         });
+        const dateReminder = getAdminExpectedDateLabel(
+          orderStatus === "已寄出" && actualShippingDate ? actualShippingDate : expectedShippingDate
+        ) ? "" : '<small class="admin-date-reminder">日期待確認</small>';
         const searchText = buildAdminOrderSearchText(order);
         const customerNote = String(order?.customerNote ?? "").trim();
         const adminNote = String(order?.adminNote ?? "");
@@ -9263,7 +9275,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                     : ""
                 }
                 <div class="order-no">
-                  <div>${escapeHtml(shippingDateMeta.label)}</div>
+                  <div>${escapeHtml(shippingDateMeta.label)} ${dateReminder}</div>
                   <div class="order-date-status"><div class="order-no-value">${escapeHtml(shippingDateMeta.value)}</div>                <div class="customer-status-row">
                   <span class="state-badge ${escapeHtml(statusMeta.badgeClass)}">${escapeHtml(statusMeta.badgeText)}</span>
                   ${groupChildBadgeHtml}
@@ -9293,6 +9305,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                 <span>${escapeHtml(orderStatus === '待確認' ? '預計出貨' : shippingDateMeta.label)}</span>
                 <strong>${escapeHtml(orderStatus === '待確認' ? expectedShippingDate || '未安排' : shippingDateMeta.value)}</strong>
                 ${!expectedShippingDate && orderStatus !== '已寄出' ? `<small class="admin-list-requested-date" title="${escapeHtml(getAdminListRequestedShippingLabel({requestedShippingStartDate,requestedShippingEndDate,requestedShippingBatchLabel}))}"><span class="admin-list-requested-label">希望出貨</span><strong>${escapeHtml(getAdminListRequestedShippingLabel({requestedShippingStartDate,requestedShippingEndDate,requestedShippingBatchLabel}))}</strong></small>` : ''}
+                ${dateReminder}
               </div>
               <div class="admin-card-list-status">
                 <span class="state-badge ${escapeHtml(statusMeta.badgeClass)}" title="${escapeHtml(statusMeta.badgeText)}">${escapeHtml(listStatusLabel)}</span>
@@ -18833,7 +18846,7 @@ ${adminNote}
                 const active=confirmed.filter(o=>!o.archived);
                 const closedSent=confirmed.length-active.length;
                 if (active.length+closed.length===pending.orderNos.length && areAdminShipmentNoticesResolved(active)) {
-                  const updated=await reloadSeasonCards(seasonScope,true);
+                  const updated=await reloadSeasonCards(true);
                   if (!updated || loadPendingAdminShipment()?.startedAt!==pending.startedAt ||
                       token!==(window.AdminSessionStorage||sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) return false;
                   clearPendingAdminShipment();
@@ -18923,7 +18936,7 @@ ${adminNote}
       }
 
       async function refreshAdminOrdersAfterBatch(updatedOrders = null) {
-        if (seasonViewEnabled) return !!(await reloadSeasonCards(seasonScope,true));
+        if (seasonViewEnabled) return !!(await reloadSeasonCards(true));
         let adminOrders;
         if (Array.isArray(updatedOrders) && updatedOrders.length) {
           // Keep confirmed mutations visible until the snapshot catches up.
@@ -19943,11 +19956,11 @@ ${adminNote}
           clearPendingAdminCreateRequest();
           markAdminSessionVerified(verifiedToken);
           closeAddOrderModal();
-          const refreshed = await reloadSeasonCards(seasonScope,true);
+          const refreshed = await reloadSeasonCards(true);
           const visible = latestAdminOrders.some(o=>o.orderNo===createdOrderNo);
           if (refreshed && visible) scrollAdminOrderCardIntoView(createdOrderNo);
           const detail = !refreshed ? "清單待更新，請勿重複建立。" :
-            visible ? "" : "不在目前清單，請至歷史或其他期間查詢。";
+            visible ? "" : "未在清單中找到，請重新讀取或查詢歷史訂單。";
           setAdminRefreshState(false, `訂單 ${createdOrderNo} 已建立。${detail}`);
           if (measurement) measurement.uiUpdated=!!refreshed;
           return true;
