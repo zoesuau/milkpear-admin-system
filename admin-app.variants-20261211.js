@@ -27,6 +27,9 @@
       const ADMIN_LINE_CODE_VERIFIER_KEY = `${ADMIN_STORAGE_NAMESPACE}:admin-line-code-verifier`;
       const ADMIN_LINE_SESSION_TOKEN_KEY = `${ADMIN_STORAGE_NAMESPACE}:admin-session-token`;
       const ADMIN_DISPLAY_NAME_KEY = `${ADMIN_STORAGE_NAMESPACE}:admin-display-name`;
+      const adminStartupGuardEnabled = ORDER_SYSTEM_CONFIG.features?.adminSeasonPreparation === true &&
+        ORDER_SYSTEM_CONFIG.features?.adminStartupWorkspace === true;
+      let adminInitialOrdersReady = false;
       let adminPersistentSessionChangePending = false;
       let adminPersistentStorage = null;
       try { adminPersistentStorage = window.localStorage; } catch { /* Browser storage restrictions. */ }
@@ -37,6 +40,7 @@
         onExternalChange: () => {
           if (adminPersistentSessionChangePending) return;
           adminPersistentSessionChangePending = true;
+          window.AdminReopen?.finish();
           queueMicrotask(() => {
             if (typeof persistAdminCreateDraft === "function") persistAdminCreateDraft();
             adminAuthBlocksDataLoad = true;
@@ -287,10 +291,10 @@
         const closeBtn = document.getElementById("adminAuthCloseBtn");
         const shouldShowRefresh =
           showRefresh || shouldOfferAdminRefreshFromMessage(message);
-        const shouldShowClose =
+        const shouldShowClose = !(adminStartupGuardEnabled && !adminInitialOrdersReady) && (
           showClose ||
           shouldShowRefresh ||
-          String(message || "").includes("失敗");
+          String(message || "").includes("失敗"));
 
         if (messageEl) messageEl.innerText = message;
         if (retryBtn) retryBtn.classList.toggle("hidden", !showRetry);
@@ -301,7 +305,8 @@
       }
 
       function hideAdminAuthOverlay() {
-        if (adminAuthBlocksDataLoad) return;
+        if (adminAuthBlocksDataLoad || (adminStartupGuardEnabled && !adminInitialOrdersReady)) return;
+        window.AdminReopen?.finish();
         const overlay = document.getElementById("adminAuthOverlay");
         if (overlay) overlay.classList.add("hidden");
       }
@@ -1295,7 +1300,6 @@
       let adminSessionVerifiedAt = 0;
       let adminSessionCheckPromise = null;
       let adminSessionValidationFlight = null;
-      let adminInitialOrdersReady = false;
       let adminInitialOrderLoadSettled = false;
       let adminLastOrderReadFailureMessage = "";
       let adminResumeNeedsCheck = false;
@@ -2109,6 +2113,7 @@
       }
 
       function signOutAdminBrowser() {
+        window.AdminReopen?.forget();
         if (typeof persistAdminCreateDraft === "function") persistAdminCreateDraft();
         (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
         (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_DISPLAY_NAME_KEY);
@@ -2198,6 +2203,19 @@
       const seasonViewEnabled = ORDER_SYSTEM_CONFIG.features?.adminSeasonPreparation === true;
       let seasonScope = "current", seasonReadId = 0, seasonRevision = -1;
       let seasonClockOffset = 0;
+      // A cached row is never a card or a source for a write. Keep the startup
+      // barrier in place even if the dialog goes away or storage is unavailable.
+      function awaitingAdminOrders() {
+        return adminStartupGuardEnabled && (!adminInitialOrdersReady || adminPersistentSessionChangePending || adminAuthBlocksDataLoad);
+      }
+      if (adminStartupGuardEnabled) {
+        const stopEarlyAction = event => {
+          if (!awaitingAdminOrders() || event.target?.closest?.("#adminAuthOverlay, #reopenPreview")) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        };
+        for (const name of ["click","submit","keydown","change","input"]) window.addEventListener(name,stopEarlyAction,true);
+      }
       function pendingShipmentDeadline() {
         return Math.floor(Date.now()+seasonClockOffset+60000);
       }
@@ -2205,6 +2223,8 @@
       function seasonFetch(url, options) {
         if (seasonViewEnabled && url === GAS_ORDERS_API_URL && typeof options?.body === "string") {
           const payload = JSON.parse(options.body);
+          if (awaitingAdminOrders() && !/^admin(?:Auth|ValidateSession|Read|Check|List)/.test(payload.action))
+            throw Error("ADMIN_ORDERS_NOT_READY");
           if (/^admin(ExecuteOrderMutation|UpdateOrder|UpdateActual|CancelOrder|MarkOrder|Batch|ImportTracking|CreateEzcat|CreateGroupOrderChild|SetGroup|CloseGroup|UpdateGroup|RetryLine|Send|Resend|SkipPending|CreateBlackCat|AdjustProductInventory)/.test(payload.action)) {
             options = {...options,body:JSON.stringify({...payload,seasonRevision})};
           }
@@ -2212,6 +2232,7 @@
         return window.fetch(url, options);
       }
       function invalidateSeasonLists() {
+        window.AdminReopen?.forget();
         ++seasonListEpoch;
         adminGroupOrders = []; adminGroupOrdersLoaded = false;
         renderAdminGroupOrders();
@@ -2276,10 +2297,16 @@
         },20000);
         const data = await response.json();
         if (request !== seasonReadId || token !== storage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) return null;
-        if (data.error==="ADMIN_SESSION_REQUIRED") throw Error("ADMIN_SESSION_REQUIRED");
-        if (!response.ok || data.ok!==true || data.action!=="adminReadOrders" || data.requestId!==requestId ||
+        if (["ADMIN_SESSION_REQUIRED","ADMIN_ACCESS_DENIED"].includes(data.errorCode || data.error)) {
+          window.AdminReopen?.fail();
+          storage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+          showAdminAuthOverlay("登入已過期，請重新登入後繼續。",true,false,false,true);
+          throw Error("ADMIN_SESSION_REQUIRED");
+        }
+        if (!response.ok || data.ok!==true || data.snapshotStale || data.action!=="adminReadOrders" || data.requestId!==requestId ||
             data.seasonView!=="v1" || data.scope!==scope || !Array.isArray(data.orders) ||
-            data.orders.length!==data.totals?.[scope] || new Set(data.orders.map(o=>o.orderNo)).size!==data.orders.length ||
+            data.orders.length!==data.totals?.[scope] || data.orders.some(o=>!o || typeof o.orderNo!=="string" || !o.orderNo.trim()) ||
+            new Set(data.orders.map(o=>o.orderNo)).size!==data.orders.length ||
             !Number.isInteger(data.revision) || data.revision<0 || data.revision<seasonRevision) throw Error("SEASON_READ_FAILED");
         if (data.revision!==seasonRevision && seasonRevision>=0 && adminOrderViewHasDraft()) {
           holdSeasonDraft(); return null;
@@ -2313,7 +2340,9 @@
           };
           bar.appendChild(button);
         }
-        return attachAdminOrderSnapshotReadMeta(data.orders,{version:"season-"+data.revision+"-"+scope});
+        const verifiedOrders = attachAdminOrderSnapshotReadMeta(data.orders,{version:"season-"+data.revision+"-"+scope});
+        if (scope==="current") window.AdminReopen?.accepted(verifiedOrders,token,response.transportTiming?.elapsedMs);
+        return verifiedOrders;
       }
       async function reloadSeasonCards(scope = "current", fresh = false) {
         ++seasonReadId; ++adminOrderQueryRequestId; ++adminOrderMutationRevision;
@@ -7819,6 +7848,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         await reconcilePendingAdminShipment();
         querySucceeded = true;
         return true;
+        } catch (error) {
+          if (!adminStartupGuardEnabled || adminInitialOrdersReady) throw error;
+          if (!adminAuthBlocksDataLoad) showAdminAuthOverlay("尚未取得最新訂單，請重新讀取。",false,true,false,true);
+          return false;
         } finally {
           adminOverlayRefreshPending = false;
           try {
@@ -8173,9 +8206,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             updateAdminPagination(0);
             syncBatchSelectionUi();
             renderShippingManifest();
+            window.AdminReopen?.rendered(adminOrders);
             return true;
           }
           applyCurrentFilter();
+          window.AdminReopen?.rendered(adminOrders);
           return true;
         } catch (error) {
           const adminReadStatusEl = document.getElementById("adminReadStatus");
@@ -8289,7 +8324,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           // Recheck after I/O: a user may have started editing or a foreground
           // refresh may have overtaken this response. Never overwrite that work.
           if (queryRevision !== adminOrderQueryRequestId || mutationRevision !== adminOrderMutationRevision || !canRunAdminLiveOrderSync()) return;
-          if (adminOrderPageNeedsRefresh || adminOrderPageViewChanged(orders.adminReadMeta) || orders.adminReadMeta?.snapshotLiveVersion !== adminOrderReadMeta.snapshotLiveVersion) {
+          // A season revision identifies the archive boundary, not the contents of
+          // each order. An ordinary edit can change a row without moving that boundary.
+          const changedInSeason = seasonViewEnabled && JSON.stringify(orders) !== JSON.stringify(latestAdminOrders);
+          if (changedInSeason && (adminOrderViewHasDraft() || selectedOrderNos.size)) return;
+          if (changedInSeason || adminOrderPageNeedsRefresh || adminOrderPageViewChanged(orders.adminReadMeta) || orders.adminReadMeta?.snapshotLiveVersion !== adminOrderReadMeta.snapshotLiveVersion) {
             const page = adminCurrentPage;
             if (!renderAdminOrders(orders)) throw new Error("ADMIN_LIVE_SYNC_RENDER_FAILED");
             if (!adminOrderReadMeta.serverFiltered) adminCurrentPage = page;
@@ -8300,7 +8339,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             handleBatchCheckChange();
             updateNotifyButton();
             applyReadOnlyModeToRealOrders();
+          } else if (seasonViewEnabled) {
+            window.AdminReopen?.rendered(orders,true);
           }
+          if (seasonViewEnabled) window.AdminReopen?.synced();
           updateAdminRefreshMeta();
           queueAdminCompleteWorkspaceLoad();
           if (reconcileOnResume) await reconcilePendingAdminShipment();
@@ -9928,6 +9970,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
 
       function enterAdminContentEdit(card, freshOrder = null) {
+        if (awaitingAdminOrders()) return;
         if (!card || card.dataset.contentEditing === "true") return;
 
         const orderNo = card.dataset.orderNo || "";
@@ -10413,6 +10456,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
 
       async function saveAdminContentEdit(card) {
+        if (awaitingAdminOrders()) return;
         const editor = card?.querySelector(".admin-content-editor");
         const saveButton = editor?.querySelector(".admin-content-save");
         const feedback = editor?.querySelector(".admin-content-feedback");
@@ -11546,6 +11590,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
 
       async function adminMarkOrderShippedSubmit(card, panel) {
+        if (awaitingAdminOrders()) return;
         if (
           !card?.matches('.card[data-readonly="true"][data-order-no]') ||
           !panel ||
@@ -16634,11 +16679,19 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           await reconcilePendingAdminShipment();
           await recoverPendingAdminCreateOrderOnLoad();
           if (!loadPendingAdminCreateRequest() && readAdminCreateDraft()) void openAddOrderModal();
+        } catch (error) {
+          if (!adminStartupGuardEnabled || adminInitialOrdersReady) throw error;
+          if (!adminAuthBlocksDataLoad) {
+            showAdminAuthOverlay("尚未取得最新訂單，請重新讀取。",false,true,false,true);
+          }
         } finally {
           initialLoadFinished = true;
           window.clearTimeout(initialLoadTimer);
           adminInitialOrderLoadSettled = true;
-          if (!adminInitialOrdersReady) window.AdminDiagnostics?.finishFlow?.(window.adminStartupFlow, { outcome: "failure", code: "UNCONFIRMED" });
+          if (!adminInitialOrdersReady) {
+            window.AdminReopen?.fail();
+            window.AdminDiagnostics?.finishFlow?.(window.adminStartupFlow, { outcome: "failure", code: "UNCONFIRMED" });
+          }
           if (!adminInitialOrdersReady && !adminAuthBlocksDataLoad) scheduleAdminLiveOrderSync(15000);
         }
 
@@ -18697,6 +18750,7 @@ ${adminNote}
       }
 
       async function batchUpdateStatusToShipped() {
+        if (awaitingAdminOrders()) return;
         if (adminBatchProcessing) return;
         if (loadPendingAdminShipment()) { await reconcilePendingAdminShipment(); return; }
         if (!selectedOrderNos.size) return;
