@@ -84,11 +84,12 @@
       @media print {body:has(#reopenPreview[open]) {display:none!important}}
     </style>
   <link rel="stylesheet" href="./admin-workspace.css?v=v5-fix-20261226">
+    <link rel="stylesheet" href="./admin-date-menu.css?v=20261226">
     <style>
       .order-query-tools .order-dropdown-grid { grid-template-columns:minmax(236px,1.4fr) repeat(2,minmax(0,1fr)); }
       @media (max-width: 620px) {
         .order-query-tools .order-dropdown-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
-        .order-query-tools .order-dropdown-grid label:first-child { grid-column:1 / -1; }
+        .order-query-tools .order-dropdown-grid > .farm-date-field { grid-column:1 / -1; }
         .order-query-tools #orderDateSelect { font-size:15px; }
       }
       .shipping-print-date-tools { display:grid; grid-template-columns:minmax(190px, 260px) 1fr; gap:12px; align-items:end; }
@@ -134,7 +135,7 @@
       </div>
     </div>
 
-    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=date-weekday-20261226" />
+    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=date-menu-20261226" />
     <div class="admin-tab-bar">
       <button
         type="button"
@@ -235,7 +236,10 @@
           </div>
 
         </div><div class="order-dropdown-grid">
- <label>出貨日期<select id="orderDateSelect" onchange="changeOrderDropdown('date',this.value)"><option value="全部">全部日期</option></select></label>
+ <div class="farm-date-field">
+   <label for="orderDateSelect">出貨日期</label>
+   <select id="orderDateSelect" onchange="changeOrderDropdown('date',this.value)"><option value="全部">全部日期</option></select>
+ </div>
  <label>訂單狀態<select id="orderStatusSelect" onchange="changeOrderDropdown('status',this.value)"><option value="全部">未取消</option><option value="待確認">新訂單</option><option value="已安排出貨">已排程</option><option value="已寄出">已寄出</option><option value="已取消">已取消</option></select></label>
  <label>訂單來源<select id="orderSourceSelect" onchange="changeOrderDropdown('source',this.value)"><option value="全部">全部來源</option><option value="line">LINE 客戶</option><option value="phone">管理員新增</option><option value="group">團體訂單</option></select></label>
  </div><button type="button" class="order-reset-filters" onclick="resetAdminOrderFilters()">清除全部條件</button></div><div id="adminSearchStatus" class="admin-workflow-feedback" role="status"></div><div id="orderDropdownHelp" class="order-dropdown-help" role="status"></div>
@@ -694,11 +698,12 @@
         </div>
         <div class="shipping-print-date-tools">
           <div class="order-dropdown-grid">
-            <label for="shippingManifestDateSelect">出貨日期
+            <div class="farm-date-field">
+              <label for="shippingManifestDateSelect">出貨日期</label>
               <select id="shippingManifestDateSelect" onchange="selectShippingManifestDate(this.value)" disabled>
                 <option value="">正在載入日期…</option>
               </select>
-            </label>
+            </div>
           </div>
           <div class="scroll-filter-row shipping-print-date-row">
             <button
@@ -1944,7 +1949,8 @@
     <link rel="stylesheet" href="./order-edit-review.css?v=20261225">
     <link rel="stylesheet" href="./variant-editor-20261211.css?v=rows-20261226">
     <script src="./variant-editor-20261211.js?v=freight-20261226"></script>
-    <script src="./admin-app.variants-20261211.js?v=date-weekday-20261226"></script>
+    <script src="./admin-app.variants-20261211.js?v=date-menu-20261226"></script>
+    <script defer src="./admin-date-menu.js?v=20261226"></script>
     <script src="./blackcat-pdf-layout.js?v=20261102-short-label-phone-left-v1"></script>
     <script src="./blackcat-shipping.js?v=dialogs-20261226"></script>
     <script src="./blackcat-pdf-timing.js?v=20261019-inline-start-v1"></script>

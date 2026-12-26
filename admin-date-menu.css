@@ -1,0 +1,105 @@
+/* 日期欄沿用訂單與列印頁原生 select 的尺寸，桌面版另有獨立觸發按鈕。 */
+.farm-date-field {
+  --farm-date-ready: 1;
+  container-type:inline-size;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:6px;
+  min-width:0;
+  font-size:13px;
+  color:#475569;
+}
+.farm-date-field [hidden], .farm-date-list[hidden] { display:none !important; }
+.farm-date-trigger {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  min-width:0;
+  width:100%;
+  height:44px;
+  padding:0 13px;
+  border:1px solid #c7d6cf;
+  border-radius:9px;
+  background:#fff;
+  color:#33473b;
+  font-size:14px;
+  text-align:left;
+  cursor:pointer;
+}
+.farm-date-trigger svg { width:17px; height:17px; color:#4f7f63; flex:none; }
+@container (max-width: 276px) {
+  .farm-date-trigger { padding:0 10px; gap:6px; }
+}
+@container (max-width: 249px) {
+  .farm-date-trigger svg { display:none; }
+}
+.farm-date-trigger span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.farm-date-trigger::after {
+  content:"";
+  width:7px;
+  height:7px;
+  flex:none;
+  margin:-3px 2px 0 auto;
+  border:solid #4f7f63;
+  border-width:0 1.7px 1.7px 0;
+  transform:rotate(45deg);
+}
+.farm-date-trigger[aria-expanded="true"]::after { transform:rotate(225deg); margin-top:4px; }
+.farm-date-trigger:hover:not(:disabled) { border-color:#83a68f; }
+.farm-date-trigger:focus-visible, .farm-date-trigger[aria-expanded="true"] {
+  outline:none;
+  border-color:#4f7f63;
+  box-shadow:0 0 0 3px #4f7f6326;
+}
+.farm-date-trigger:disabled { opacity:.6; cursor:default; }
+.farm-date-list {
+  position:fixed;
+  z-index:1100;
+  padding:6px;
+  background:#fff;
+  border:1px solid #dbe6de;
+  border-radius:13px;
+  box-shadow:0 10px 32px #173d2821,0 2px 6px #173d280a;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-color:#b7cebf transparent;
+  scrollbar-width:thin;
+  color:#33473b;
+  font-size:14px;
+  font-variant-numeric:tabular-nums;
+  line-height:1.45;
+}
+.farm-date-list [role="option"] {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  min-height:36px;
+  padding:7px 10px;
+  border-radius:7px;
+  cursor:pointer;
+  white-space:nowrap;
+}
+.farm-date-list [role="separator"] { height:1px; background:#e2eae5; margin:5px 9px; }
+.farm-date-list .farm-date-count { margin-left:auto; font-size:13px; }
+.farm-date-list .farm-date-past { color:#68776e; }
+.farm-date-list .farm-date-past small { font-size:12px; }
+.farm-date-list [role="option"]::after {
+  content:"";
+  flex:none;
+  width:6px;
+  height:11px;
+  border:solid transparent;
+  border-width:0 2px 2px 0;
+  transform:translateY(-1px) rotate(45deg);
+  margin:0 4px 0 2px;
+}
+.farm-date-list [role="option"]:not(:has(.farm-date-count))::after { margin-left:auto; }
+.farm-date-list .is-active { background:#eff6f1; color:#274d36; }
+.farm-date-list [aria-selected="true"] { background:#4f7f63; color:white; font-weight:600; }
+.farm-date-list [aria-selected="true"]::after { border-color:currentColor; }
+.farm-date-list.keyboard .is-active { outline:2px solid #355f46; outline-offset:-2px; }
+@media (forced-colors: active) {
+  .farm-date-list [aria-selected="true"] { outline:1px solid Highlight; }
+  .farm-date-trigger:focus-visible { outline:2px solid Highlight; }
+}
+@media print { .farm-date-list { display:none !important; } }

@@ -13458,6 +13458,8 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           select.replaceChildren(...options);
         }
         select.value = available ? selected : "";
+        // 快捷鍵、重設與背景同步都可能直接設定 value，不會觸發 change。
+        select.dispatchEvent?.(new Event("farm-date-sync"));
       }
 
       function syncShippingManifestDateSelect() {
