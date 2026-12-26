@@ -1,6 +1,6 @@
-/* 日期欄沿用訂單與列印頁原生 select 的尺寸，桌面版另有獨立觸發按鈕。 */
+/* 樣式和腳本都已就緒時，才啟用桌面選單。 */
+:root { --farm-select-ready: 1; }
 .farm-date-field {
-  --farm-date-ready: 1;
   container-type:inline-size;
   display:grid;
   grid-template-columns:minmax(0,1fr);
@@ -10,19 +10,21 @@
   color:#475569;
 }
 .farm-date-field [hidden], .farm-date-list[hidden] { display:none !important; }
-.farm-date-trigger {
+.farm-date-trigger, span.farm-select-trigger, span.farm-group-value {
+  box-sizing:border-box;
   display:flex;
   align-items:center;
   gap:9px;
   min-width:0;
   width:100%;
-  height:44px;
-  padding:0 13px;
+  min-height:44px;
+  padding:8px 12px;
   border:1px solid #c7d6cf;
   border-radius:9px;
   background:#fff;
   color:#33473b;
   font-size:14px;
+  line-height:1.45;
   text-align:left;
   cursor:pointer;
 }
@@ -34,7 +36,7 @@
   .farm-date-trigger svg { display:none; }
 }
 .farm-date-trigger span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.farm-date-trigger::after {
+.farm-date-trigger::after, .farm-select-trigger::after, .farm-group-value::after {
   content:"";
   width:7px;
   height:7px;
@@ -44,17 +46,39 @@
   border-width:0 1.7px 1.7px 0;
   transform:rotate(45deg);
 }
-.farm-date-trigger[aria-expanded="true"]::after { transform:rotate(225deg); margin-top:4px; }
-.farm-date-trigger:hover:not(:disabled) { border-color:#83a68f; }
-.farm-date-trigger:focus-visible, .farm-date-trigger[aria-expanded="true"] {
+:is(.farm-date-trigger,.farm-select-trigger)[aria-expanded="true"]::after { transform:rotate(225deg); margin-top:4px; }
+:is(.farm-date-trigger,.farm-select-trigger):hover:not(:disabled,[aria-disabled="true"]) { border-color:#83a68f; }
+:is(.farm-date-trigger,.farm-select-trigger):is(:focus-visible,[aria-expanded="true"]) {
   outline:none;
   border-color:#4f7f63;
   box-shadow:0 0 0 3px #4f7f6326;
 }
 .farm-date-trigger:disabled { opacity:.6; cursor:default; }
+select.farm-native-replaced, .farm-select-trigger[hidden], .farm-group-value {
+  display:none !important;
+}
+.farm-select-trigger[aria-disabled="true"] {
+  background:#f3f6f4;
+  color:#617267;
+  cursor:default;
+}
+.farm-select-trigger[aria-disabled="true"]::after { visibility:hidden; }
+.farm-select-trigger[aria-invalid="true"] { border-color:#be4242; }
+.farm-select-trigger > span { min-width:0; overflow-wrap:anywhere; white-space:normal; }
+.farm-select-trigger { font-weight:500; }
+.edit-select + .farm-select-trigger, .admin-content-product-code + .farm-select-trigger { flex:1 1 0; }
+.ezcat-reexport-controls .farm-select-trigger { max-width:min(100%,260px); }
+.rate-choice .farm-select-trigger { max-width:300px; }
+.bc-reprint .farm-select-trigger { max-width:320px; }
+#preparationList > .farm-select-trigger:not([hidden]) {
+  display:inline-flex;
+  width:min(280px,100%);
+  margin:10px 10px 10px 0;
+  vertical-align:middle;
+}
 .farm-date-list {
   position:fixed;
-  z-index:1100;
+  z-index:9500;
   padding:6px;
   background:#fff;
   border:1px solid #dbe6de;
@@ -94,12 +118,65 @@
   margin:0 4px 0 2px;
 }
 .farm-date-list [role="option"]:not(:has(.farm-date-count))::after { margin-left:auto; }
+.farm-select-list.plain [role="option"] {
+  min-height:38px;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.farm-select-list [aria-disabled="true"] { color:#718177; cursor:default; }
 .farm-date-list .is-active { background:#eff6f1; color:#274d36; }
 .farm-date-list [aria-selected="true"] { background:#4f7f63; color:white; font-weight:600; }
 .farm-date-list [aria-selected="true"]::after { border-color:currentColor; }
 .farm-date-list.keyboard .is-active { outline:2px solid #355f46; outline-offset:-2px; }
 @media (forced-colors: active) {
   .farm-date-list [aria-selected="true"] { outline:1px solid Highlight; }
-  .farm-date-trigger:focus-visible { outline:2px solid Highlight; }
+  :is(.farm-date-trigger,.farm-select-trigger):focus-visible { outline:2px solid Highlight; }
 }
 @media print { .farm-date-list { display:none !important; } }
+
+/* 團體母單把品項和數量分成兩排，已分配的明細維持唯讀。 */
+:is(#group-parent-product-list,#group-edit-product-list,#group-child-product-list) {
+  grid-template-columns:minmax(0,1fr);
+  min-width:0;
+}
+.product-edit-row:has(> .group-product-code) {
+  display:grid;
+  grid-template-columns:auto minmax(56px,74px) minmax(0,1fr) auto;
+  min-width:0;
+  gap:9px;
+  padding:10px;
+  border-color:#dce5df;
+  border-radius:11px;
+}
+.group-edit-item, .group-edit-fixed-row > * { min-width:0; overflow-wrap:anywhere; }
+.group-edit-fixed-row strong { flex-shrink:0; }
+.product-edit-row > .group-product-code,
+.product-edit-row > .group-product-code + .farm-select-trigger,
+.product-edit-row > .farm-group-value { grid-area:1 / 1 / 2 / -1; width:100%; min-width:0; }
+.product-edit-row > .group-product-code + .farm-select-trigger { font-weight:600; font-size:15px; }
+.product-edit-row > .group-product-qty { min-height:40px; width:100%; }
+.product-edit-row:has(> .group-product-code) > button { grid-column:4; min-height:40px; }
+.group-edit-input-row > .group-order-meta { margin:0; line-height:1.4; }
+@media (max-width:820px), (hover:none), (pointer:coarse) {
+  .product-edit-row > .farm-group-value {
+    display:flex !important;
+    font-size:16px;
+    font-weight:600;
+    pointer-events:none;
+    overflow-wrap:anywhere;
+    white-space:normal;
+  }
+  .group-product-code:has(~ .farm-group-value) {
+    opacity:0;
+    z-index:1;
+    height:100%;
+    min-height:44px;
+    font-size:16px;
+  }
+  .group-product-code:disabled ~ .farm-group-value { background:#f3f6f4; color:#617267; }
+  .group-product-code:focus-visible ~ .farm-group-value { outline:2px solid #4f7f63; }
+}
+@media (max-width:460px) {
+  .group-edit-input-row > .group-order-meta { grid-row:3; grid-column:1 / -1; }
+  .group-edit-fixed-row { flex-wrap:wrap; }
+}
