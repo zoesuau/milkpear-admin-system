@@ -3,7 +3,7 @@
  * No orders are rendered or persisted here; OAuth callbacks use their own path. */
 (function (root) {
   'use strict';
-  const seasonal = root.location.hostname === 'order.test';
+  const seasonal = root.ORDER_SYSTEM_CONFIG?.features?.adminSeasonPreparation === true;
   const config = root.ORDER_SYSTEM_CONFIG || {};
   if (config.productId !== 'farm-order-fulfillment' || config.customerId !== 'sanheyuan' ||
       config.environment !== 'production' || config.features?.adminOrderSnapshot !== true ||

@@ -361,7 +361,7 @@
             ["adminCancelOrder", "adminUpdateGroupOrder", "adminBatchMarkGroupOrderPaid", "adminSetGroupCodAmount", "adminCloseGroupOrder"].includes(mutationAction)) {
           return fetchAdminMutationResponse(url, options);
         }
-        if (!isolatedSeasonView && url === GAS_ORDERS_API_URL && options.method === "POST" &&
+        if (!seasonViewEnabled && url === GAS_ORDERS_API_URL && options.method === "POST" &&
             ["adminReadShippingManifest", "adminReadEzcatExportCandidates", "adminReadBlackCatCandidates", "adminReadBlackCatBatch"].includes(mutationAction)) {
           if (window.AdminDirectResponse?.enabledFor?.(mutationAction)) return window.AdminDirectResponse.request(options, timeoutMs);
           if (window.ORDER_SYSTEM_CONFIG?.features?.adminDirectResponse === true) throw Error("SHIPPING_READ_SERVICE_NOT_READY");
@@ -1784,7 +1784,7 @@
           }
           // Persist before dispatch: a reload cannot replay an uncertain exchange.
           sessionStorage.setItem(sentKey, nonce);
-          const startup = !isolatedSeasonView && window.AdminDirectResponse?.enabledFor?.("adminAuth") ? {
+          const startup = !seasonViewEnabled && window.AdminDirectResponse?.enabledFor?.("adminAuth") ? {
             filter: getAdminOrderPageFilter(1),
             requestId: createAdminDiagnosticRequestId("adminReadOrderSnapshotBootstrap").replace("|", "_"),
             ...(isAdminStartupWorkspaceEnabled() ? {workspace: true} : {}),
@@ -2194,52 +2194,8 @@
       let adminSeasonView = null;
       let adminSeasonViewToken = "";
       let adminSeasonViewMode = "";
-      // Only the rehearsal host opts into the scoped Worker request.
-      // The legacy bootstrap and local mutation overlays are never merged into it.
-      const isolatedSeasonView = location.hostname === "order.test";
-      // A deliberate first-stage check. Regular startup and refresh never run it.
-      if (new URLSearchParams(location.search).get("seasonReadCheck") === "1" &&
-          ORDER_SYSTEM_CONFIG.features?.adminSeasonPreparation && !isolatedSeasonView) {
-        const target = document.getElementById("adminSeasonEntryPoints");
-        const button = document.createElement("button");
-        const status = document.createElement("span");
-        button.type = "button";
-        button.textContent = "檢查批次讀取";
-        status.setAttribute("role", "status");
-        target?.append(button, status);
-        button.addEventListener("click", async () => {
-          const storage = window.AdminSessionStorage || sessionStorage;
-          const token = storage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
-          const transport = window.AdminDirectResponse;
-          if (!token || !transport?.enabledFor?.("adminReadOrders")) {
-            status.textContent = "請確認已登入後台並啟用 Worker。";
-            return;
-          }
-          button.disabled = true;
-          status.textContent = "正在核對訂單表的 4 個欄名…";
-          try {
-            const requestId = "adminReadOrders_" + crypto.randomUUID().replace(/-/g,"");
-            const response = await transport.request({
-              method: "POST",
-              body: JSON.stringify({action:"adminReadOrders",seasonView:"v1",scope:"headers",adminSessionToken:token,requestId})
-            }, 30000);
-            const result = await response.json();
-            const timing = response.headers.get("server-timing") || "";
-            const duration = timing.match(/\badmin_api;dur=(\d+)\b/);
-            if (token !== storage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY) ||
-                !response.ok || !result.ok || result.requestId !== requestId ||
-                result.seasonView !== "v1" || result.scope !== "headers" || result.checked !== 4 ||
-                result.executionEnabled !== false || "orders" in result || !duration ||
-                response.headers.get("x-admin-transport") !== "execution-api-fresh-read-v3" ||
-                !/\bgasTotalMs;dur=\d+/.test(timing)) throw Error("READ_CHECK_FAILED");
-            status.textContent = "Worker 批次讀取 4/4 通過，封存關閉（" + duration[1] + " 毫秒）";
-          } catch {
-            status.textContent = "無法確認批次讀取。請確認登入狀態或稍後再試。";
-          } finally {
-            button.disabled = false;
-          }
-        });
-      }
+      // The server enforces eligibility and checks revision and preview again under lock.
+      const seasonViewEnabled = ORDER_SYSTEM_CONFIG.features?.adminSeasonPreparation === true;
       let seasonScope = "current", seasonReadId = 0, seasonRevision = -1;
       let seasonClockOffset = 0;
       function pendingShipmentDeadline() {
@@ -2247,7 +2203,7 @@
       }
       let seasonCheckPending = false, seasonRefreshNeeded = false, seasonListEpoch = 0;
       function seasonFetch(url, options) {
-        if (isolatedSeasonView && url === GAS_ORDERS_API_URL && typeof options?.body === "string") {
+        if (seasonViewEnabled && url === GAS_ORDERS_API_URL && typeof options?.body === "string") {
           const payload = JSON.parse(options.body);
           if (/^admin(ExecuteOrderMutation|UpdateOrder|UpdateActual|CancelOrder|MarkOrder|Batch|ImportTracking|CreateEzcat|CreateGroupOrderChild|SetGroup|CloseGroup|UpdateGroup|RetryLine|Send|Resend|SkipPending|CreateBlackCat|AdjustProductInventory)/.test(payload.action)) {
             options = {...options,body:JSON.stringify({...payload,seasonRevision})};
@@ -2280,7 +2236,7 @@
         status.textContent=text;
       }
       async function checkSeasonRevision() {
-        if (!isolatedSeasonView || !adminInitialOrdersReady || seasonCheckPending) return;
+        if (!seasonViewEnabled || !adminInitialOrdersReady || seasonCheckPending) return;
         const storage=window.AdminSessionStorage || sessionStorage;
         const token=storage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
         if (!token) return;
@@ -2300,7 +2256,7 @@
           setAdminSearchStatus("暫時無法確認產季。連線恢復後將重新核對。",true);
         } finally { seasonCheckPending=false; }
       }
-      if (isolatedSeasonView) {
+      if (seasonViewEnabled) {
         for (const event of ["focus","pageshow","online"]) window.addEventListener(event,checkSeasonRevision);
         document.addEventListener("visibilitychange",()=>{if(!document.hidden)void checkSeasonRevision();});
         setInterval(()=>{if(!document.hidden)void checkSeasonRevision();},30000);
@@ -2376,8 +2332,8 @@
           setAdminSearchStatus("訂單清單未能更新，請重新讀取。",true);
         }
       }
-      const seasonChannel = isolatedSeasonView && typeof BroadcastChannel === "function"
-        ? new BroadcastChannel("season-lab-revision") : null;
+      const seasonChannel = seasonViewEnabled && typeof BroadcastChannel === "function"
+        ? new BroadcastChannel(ADMIN_STORAGE_NAMESPACE + ":season-revision-v1") : null;
       if (seasonChannel) seasonChannel.onmessage = checkSeasonRevision;
       async function afterSeasonChange() {
         seasonChannel?.postMessage("refresh");
@@ -2387,7 +2343,7 @@
         const panel = document.getElementById("season-history-page-section");
         const token = String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "");
         if (!panel || !token || ORDER_SYSTEM_CONFIG.features?.adminSeasonPreparation !== true) return;
-        if (isolatedSeasonView && mode === "prepare" && (adminOrderViewHasDraft() || selectedOrderNos.size)) {
+        if (seasonViewEnabled && mode === "prepare" && (adminOrderViewHasDraft() || selectedOrderNos.size)) {
           setAdminSearchStatus("請先完成編輯或取消勾選再進入產季設定。",true);
           return;
         }
@@ -2440,7 +2396,7 @@
             if (String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "") !== token) throw new Error("ADMIN_SESSION_REQUIRED");
             if (result.error === "ADMIN_SESSION_REQUIRED" && adminSeasonViewToken === token) { adminSeasonView?.clear(); adminSeasonView = null; adminSeasonViewToken = ""; showAdminAuthOverlay("登入已失效，請重新登入。", true); }
             return result;
-          }, {allowExecution:isolatedSeasonView, mode, onChange:afterSeasonChange});
+          }, {allowExecution:seasonViewEnabled, mode, onChange:afterSeasonChange});
         } catch (error) {
           panel.textContent = "暫時無法讀取，請關閉後重試。";
         }
@@ -7536,7 +7492,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
 
       async function fetchAdminOrdersFromGas(options = {}) {
-        if (isolatedSeasonView) return readSeasonCards(seasonScope,!!options.forceReload);
+        if (seasonViewEnabled) return readSeasonCards(seasonScope,!!options.forceReload);
         const requestId = String(
           options.requestId || createAdminDiagnosticRequestId("adminReadOrders"),
         ).slice(0, 160);
@@ -7550,7 +7506,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
 
       async function fetchInitialAdminOrdersWithRecovery(options = {}) {
-        if (isolatedSeasonView) return readSeasonCards("current");
+        if (seasonViewEnabled) return readSeasonCards("current");
         const combinedResponse = !!adminLoginOrderBootstrap;
         // A combined response retains the mode requested before LINE auth. For
         // an existing session, read the full workspace directly in one request.
@@ -8177,7 +8133,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         }
 
         try {
-          const visibleAdminOrders = isolatedSeasonView ? adminOrders.slice() : mergePendingAdminSnapshotOrderOverlays(
+          const visibleAdminOrders = seasonViewEnabled ? adminOrders.slice() : mergePendingAdminSnapshotOrderOverlays(
             adminOrders,
           );
           const readMeta = adminOrders.adminReadMeta || {};
@@ -13549,7 +13505,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           const sourceOrders =
             shippingManifestRemoteRangeKey === "pending"
               ? shippingManifestRemoteOrders
-              : !isolatedSeasonView && adminOrderWorkspaceComplete ? latestAdminOrders : [];
+              : !seasonViewEnabled && adminOrderWorkspaceComplete ? latestAdminOrders : [];
           return sourceOrders
               .filter((order) => String(order?.orderStatus || "").trim() !== "已取消")
               .filter((order) => !normalizeAdminDateValue(order?.expectedShippingDate || ""))
@@ -13565,7 +13521,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const sourceOrders =
           shippingManifestRemoteRangeKey === rangeKey
             ? shippingManifestRemoteOrders
-            : !isolatedSeasonView && adminOrderWorkspaceComplete ? latestAdminOrders : [];
+            : !seasonViewEnabled && adminOrderWorkspaceComplete ? latestAdminOrders : [];
         const baseOrders = sourceOrders
           .filter((order) => {
             const status = String(order?.orderStatus || "").trim();
@@ -18604,17 +18560,17 @@ ${adminNote}
               const seen = new Set();
               const valid = result.orders.every(order => order && pending.orderNos.includes(order.orderNo) && !seen.has(order.orderNo) && seen.add(order.orderNo));
               if (!valid || token!==(window.AdminSessionStorage||sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) ||
-                  (isolatedSeasonView && (!Array.isArray(result.unresolved) || !Number.isInteger(result.revision) ||
+                  (seasonViewEnabled && (!Array.isArray(result.unresolved) || !Number.isInteger(result.revision) ||
                     result.revision<seasonRevision || result.orders.some(o=>typeof o.archived!=="boolean"))))
                 throw new Error("SHIPMENT_READBACK_INVALID");
               recordAdminShipmentDiagnostic(pending, stage, "OK", {attempt: index + 1, elapsedMs: Date.now() - attemptStartedAt, httpStatus, responseFormat});
               markAdminSessionVerified();
               const confirmed = result.orders.filter(order => order.orderStatus === "已寄出" && order.actualShippingDate);
               stage = "RENDER";
-              const closed = isolatedSeasonView ? result.orders.filter(o=>o.archived) : [];
+              const closed = seasonViewEnabled ? result.orders.filter(o=>o.archived) : [];
               // Absence alone never authorizes a resend. A known deadline
               // plus the locked read prevents a late original request.
-              if (isolatedSeasonView && !closed.length && Number.isSafeInteger(pending.submitBefore) &&
+              if (seasonViewEnabled && !closed.length && Number.isSafeInteger(pending.submitBefore) &&
                   Number.isSafeInteger(result.checkedAt) && result.checkedAt>=pending.submitBefore &&
                   seen.size===pending.orderNos.length && !result.unresolved.length &&
                   result.orders.every(o=>o.orderStatus==="已安排出貨" && !o.actualShippingDate)) {
@@ -18717,7 +18673,7 @@ ${adminNote}
       }
 
       async function refreshAdminOrdersAfterBatch(updatedOrders = null) {
-        if (isolatedSeasonView) return !!(await reloadSeasonCards(seasonScope,true));
+        if (seasonViewEnabled) return !!(await reloadSeasonCards(seasonScope,true));
         let adminOrders;
         if (Array.isArray(updatedOrders) && updatedOrders.length) {
           // Keep confirmed mutations visible until the snapshot catches up.
@@ -18777,13 +18733,13 @@ ${adminNote}
         syncBatchSelectionUi();
         let batchStage = "WRITE_REQUEST", batchStartedAt = Date.now(), batchHttpStatus = null;
         try {
-          const pending = { orderNos, ...(isolatedSeasonView ? {seasonRevision,submitBefore:pendingShipmentDeadline()} : {}), startedAt: new Date().toISOString(),
+          const pending = { orderNos, ...(seasonViewEnabled ? {seasonRevision,submitBefore:pendingShipmentDeadline()} : {}), startedAt: new Date().toISOString(),
             requestId: createAdminDiagnosticRequestId("adminBatchMarkOrdersShipped"),
             operationId: `ship_${Date.now()}_${Math.random().toString(36).slice(2, 10)}` };
           sessionStorage.setItem(ADMIN_PENDING_SHIPMENT_KEY, JSON.stringify(pending));
           adminPendingShipmentMemory = pending;
           const { response, payload } = await sendAdminShipmentOnce({
-            action: "adminBatchMarkOrdersShipped", adminSessionToken, orderNos, requestId: pending.requestId, ...(isolatedSeasonView?{submitBefore:pending.submitBefore}:{}),
+            action: "adminBatchMarkOrdersShipped", adminSessionToken, orderNos, requestId: pending.requestId, ...(seasonViewEnabled?{submitBefore:pending.submitBefore}:{}),
           });
           batchStage = "WRITE_RESPONSE";
           batchHttpStatus = response.status || null;
@@ -19728,7 +19684,7 @@ ${adminNote}
           throw new Error("ORDER_CREATE_LOCAL_UPDATE_FAILED");
         }
 
-        if (isolatedSeasonView) {
+        if (seasonViewEnabled) {
           const currentToken=(window.AdminSessionStorage||sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
           if (!currentToken || currentToken!==verifiedToken) throw Error("ADMIN_SESSION_REQUIRED");
           adminCreateRequestContext=null;
@@ -19985,7 +19941,7 @@ ${adminNote}
           confirmedNotFoundCount === ADMIN_CREATE_AUTO_CHECK_DELAYS_MS.length &&
           pendingPayload;
 
-        if (isolatedSeasonView && canSafelyResend && pendingPayload.seasonRevision!==seasonRevision) {
+        if (seasonViewEnabled && canSafelyResend && pendingPayload.seasonRevision!==seasonRevision) {
           // The three authoritative negative checks passed. A request from
           // before closure cannot commit now. Do not assign it a new revision.
           const msg = "產季已變更，原建單沒有補送。請先核對原單，再確認草稿和出貨日。";
@@ -20381,7 +20337,7 @@ ${adminNote}
         adminCreateOrderChecking = false;
         const createMeasurement = beginAdminCreateMeasurement();
         persistAdminCreateDraft();
-        if (isolatedSeasonView) payload.seasonRevision = seasonRevision;
+        if (seasonViewEnabled) payload.seasonRevision = seasonRevision;
         storePendingAdminCreateRequest(payload);
         submitButton.disabled = true;
         submitButton.innerText = "建立中…";
