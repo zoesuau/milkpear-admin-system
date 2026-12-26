@@ -9,27 +9,112 @@ function variantBase(rows) {
   const first = rows.find(p => !p.productSeries || p.productSeries === '禮盒版') || rows[0];
   return {basePrice:saved?.basePrice ?? first?.price ?? null,cover:saved?.cover ?? first?.imageUrl ?? ''};
 }
-function renderVariantCards(rows) {
-  const families = new Map();
+// A package defines one editable product. Its named variants may have separate prices.
+function catalogPackages(rows) {
+  const packages = new Map();
   for (const row of rows) {
     const key = variantKey(row);
-    if (!families.has(key)) families.set(key,[]);
-    families.get(key).push(row);
+    if (!packages.has(key)) packages.set(key, []);
+    packages.get(key).push(row);
   }
-  return [...families.values()].map(renderVariantCard).join('');
+  return [...packages.values()];
 }
-function renderVariantCard(rows) {
-  const p = rows[0], base = variantBase(rows);
-  const labels = rows.map(v => (v.productSeries || '禮盒版')+'・'+v.status).join(' ／ ');
-  return `<article class="product-admin-card" data-product-id="${escapeHtml(p.id)}" data-variants="${escapeHtml(JSON.stringify(rows.map(v=>v.id)))}"><button type="button" class="product-row-button product-edit-mini-btn" onclick="openVariantEditor(this.closest('article').dataset.productId)">
-    ${renderProductThumbnail(base.cover)}<span class="product-row-identity"><strong>${escapeHtml((p.variety === '日本蜜柑' ? p.variety : '') + p.count)}・${escapeHtml(p.category)}</strong><small>${escapeHtml(labels)}</small></span><span class="product-admin-price">$${Number(base.basePrice).toLocaleString('zh-TW')}</span>${productUiIcon('angle-right')}</button></article>`;
+function catalogGrade(p) {
+  return String(p.grade).replace(/\s+/g, '');
 }
+function catalogSpec(value) {
+  return String(value || '').replace(/^(\d+(?:\.\d+)?)\s*(顆|斤)$/, '$1 $2');
+}
+function catalogPrice(packages) {
+  const amounts = packages.map(rows => Number(variantBase(rows).basePrice)).filter(n => Number.isFinite(n) && n > 0);
+  if (!amounts.length) return '未設定';
+  const low = Math.min(...amounts), high = Math.max(...amounts);
+  const money = n => '$' + n.toLocaleString('zh-TW');
+  return low === high ? money(low) : money(low) + '–' + money(high);
+}
+function catalogStatus(rows) {
+  const statuses = new Set(rows.map(p => normalizeAdminProductStatus(p.status)));
+  if (statuses.size === 1) return [...statuses][0];
+  return statuses.has('上架') ? '部分上架' : statuses.has('停售') ? '部分後台販售' : '僅後台販售';
+}
+// Display only. Keep the grade in fruit units, before any conversion to sellable boxes.
+function catalogAvailableUnits(p) {
+  return Number.isSafeInteger(p.stock) ? Math.max(0, p.stock - (p.adminReservedStock || 0)) : null;
+}
+function catalogStock(p, shared) {
+  const unit = getAdminInventoryUnitLabel(p);
+  const available = catalogAvailableUnits(p);
+  if (available === null) return '<span class="pc-untracked">未控管</span>';
+  const text = p.stock < 0 ? '超賣 ' + Math.abs(p.stock) :
+    (shared ? '共用 ' : unit === '顆' ? '可售 ' : '') + available;
+  return `<span class="${p.stock < 0 ? 'pc-short' : !available ? 'pc-empty' : ''}">${escapeHtml(text)} ${unit}</span>`;
+}
+function catalogPhoto(product, cover) {
+  const photo = renderProductThumbnail(cover);
+  if (photo) return photo;
+  const pear = product.inventoryUnit === 'fruit';
+  const citrus = variantProfile(product.variety) === 'mikan';
+  if (!pear && !citrus) return `<span class="pc-icon" aria-hidden="true">${productUiIcon('box')}</span>`;
+  const fill = citrus ? '#f0982d' : product.variety === '牛奶梨' ? '#c4c868' : '#dbab59';
+  return `<svg class="pc-icon${citrus?' pc-citrus':''}" aria-hidden="true" viewBox="0 0 56 56">
+    <ellipse cx="29" cy="45" rx="16" ry="3" fill="#243c25" opacity=".09"/>
+    <path d="M28 24Q30 14 24 8" fill="none" stroke="#85572f" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M29 16Q29 6 45 8Q41 19 29 16" fill="#558350"/>
+    <path d="M28 16C18 13 10 20 10 30C10 42 20 46 28 46C39 46 46 40 46 30C46 20 38 13 28 16Z" fill="${fill}"/>
+    <path d="M12 35Q28 48 45 28Q46 44 29 46Q17 46 12 35" fill="#965a26" opacity=".16"/>
+    <path d="M16 28Q17 22 21 21" fill="none" stroke="#fff" stroke-opacity=".65" stroke-width="3" stroke-linecap="round"/>
+    <path d="M31 34h1M37 31h1M25 38h1M19 34h1M33 25h1M34 38h1" stroke="#884910" stroke-opacity=".45" stroke-width="1.7" stroke-linecap="round"/>
+  </svg>`;
+}
+function catalogRowContent(packages, mode, total = packages.length) {
+  const product = packages[0][0], rows = packages.flat(), E = escapeHtml;
+  const summary = mode === 'summary', child = mode === 'child', single = mode === 'single';
+  const fruit = product.inventoryUnit === 'fruit';
+  const name = single || summary ? catalogGrade(product) : catalogSpec(product.count);
+  const specs = packages.map(([p]) => catalogSpec(p.count));
+  const distinct = new Set(specs).size === specs.length;
+  const subtitle = summary ?
+    (distinct ? specs.join('、') : packages.map(([p],i)=>specs[i]+' '+p.category).join('、')) :
+    [single && catalogSpec(product.count),product.category,rows.length>1 && rows.length+' 款'].filter(Boolean).join(' · ');
+  const combinationCount = packages.length === total ? total+' 種組合' : '符合 '+packages.length+' / '+total+' 種組合';
+  const status = catalogStatus(rows);
+  const mixed = new Set(rows.map(p=>normalizeAdminProductStatus(p.status))).size>1;
+  const stateClass = status === '停售' ? 'off' : status === '上架' ? 'live' : 'limited';
+  const names = rows.map(p=>p.productSeries || '禮盒版');
+  const variants = !summary && rows.map((p,i) => {
+    const showName = rows.length>1 || (p.productSeries && p.productSeries!=='禮盒版');
+    const label = showName ? E(names[i]) : '';
+    const state = mixed ? E(normalizeAdminProductStatus(p.status)) : '';
+    return [label,state].filter(Boolean).join(' · ');
+  });
+  const stock = child ? '同級共用' : fruit ? catalogStock(product, summary) :
+    rows.map((p,i)=>`<span class="pc-unit">${variants[i]?`<span>${variants[i]}</span>`:''}${catalogStock(p,false)}</span>`).join('');
+  const price = catalogPrice(packages);
+  return `<span class="pc-item">
+      ${child?'':catalogPhoto(product,summary ? '' : variantBase(rows).cover)}
+      <span class="product-row-identity"><strong>${E(name)}</strong>
+        <small>${E(subtitle)}${summary ? ` · <span data-grade-match-count>${combinationCount}</span>` : ''}</small>
+        ${fruit && !summary && variants.some(Boolean) ? `<small>${variants.join('、')}</small>` : ''}
+      </span></span>
+    <span class="pc-sold ${stateClass}">${E(status)}</span>
+    <span class="pc-stock${!fruit && (mixed || variants.some(n=>n.length>8)) ? ' pc-detailed':''}">${stock}</span>
+    <span class="product-admin-price${price.includes('–')?' pc-range':''}"><small>基本售價</small>${E(price)}</span>
+    <span class="vf-edit">${summary?'看組合':'編輯'}</span>`;
+}
+function renderVariantCard(rows, mode = 'box') {
+  return `<article class="product-admin-card" data-product-id="${escapeHtml(rows[0].id)}" data-variants="${escapeHtml(JSON.stringify(rows.map(v=>v.id)))}">
+    <button type="button" class="product-row-button product-edit-mini-btn pc-row" onclick="openVariantEditor(this.closest('article').dataset.productId)">
+      ${catalogRowContent([rows],mode)}
+    </button>
+  </article>`;
+}
+
 async function changeVariantGroup(name,mode) {
   if (productUiHasDraft() || readPendingProductSave()) return;
   const affected = adminProductCatalog.filter(p => p.variety === name && (mode === 'pause' ? p.status !== '停售' : p.variantInfo?.pausedStatus));
   const version = adminProductCatalogVersion;
   const action = mode === 'pause' ? '停售' : '恢復先前販售狀態';
-  if (affected.length && await confirmProductSetting('將「'+name+'」的 '+affected.length+' 個款式'+action+'？')) {
+  if (affected.length && await confirmProductSetting('將「'+name+'」的 '+affected.length+' 個款式'+action+'？',mode==='pause'?'確認整組停售':'確認恢復販售')) {
     await saveProductManagementPayload({catalogVersion:version,variantGroup:{name,mode}});
   }
 }
@@ -62,7 +147,11 @@ function openVariantEditor(productId, initial = {}) {
   });
   if (!rows.length) d.variants.push(newVariant('禮盒版'));
   const dialog=document.createElement('dialog');dialog.id='variantDialog';dialog.setAttribute('aria-labelledby','variantTitle');
-  dialog.innerHTML='<form><header><h2 id="variantTitle"></h2><button type="button" data-act="close" aria-label="關閉">×</button></header><section data-fields></section><p role="alert" data-error></p><footer><button type="button" data-act="close">取消</button><button type="submit" class="primary">儲存商品</button></footer></form>';
+  dialog.innerHTML=`<form>
+    <header><div><h2 id="variantTitle"></h2><p data-context></p></div><button type="button" data-act="close" aria-label="關閉">×</button></header>
+    <section data-fields></section>
+    <footer><p role="alert" data-error></p><button type="button" data-act="close">取消</button><button type="submit" class="primary">儲存商品</button></footer>
+  </form>`;
   document.body.appendChild(dialog);
   const form=dialog.querySelector('form'), fields=form.querySelector('[data-fields]'), error=form.querySelector('[data-error]');
   const E=value=>escapeHtml(String(value??''));
@@ -85,11 +174,15 @@ function openVariantEditor(productId, initial = {}) {
     const own = pending?.preview || (parent ? d.cover : target.image);
     const src = own || (!parent && (pendingPhotos.get(d)?.preview || d.cover));
     const label = parent ? '商品主照片' : own ? '款式照片' : '款式照片（沿用主照片）';
-    return `<div class="vf-photo">${src ? `<img src="${E(src)}" alt="${parent?'主照片':'款式照片'}">` : ''}
-      <label>${label}<span class="vf-picker">選擇照片<input aria-label="${label}" title="選擇照片" data-upload type="file" accept="image/jpeg,image/png,image/webp,image/gif"></span>
-      ${photoErrors.has(target) ? `<small role="alert">${E(photoErrors.get(target))}</small><button type="button" data-act="discard-file">取消這次選檔</button>` : ''}
-      ${pending ? `<small>已選擇 ${E(pending.file.name)}，待儲存</small>` : ''}</label>
-      ${own ? `<button type="button" data-act="clear">${parent?'移除':'改用主照片'}</button>` : ''}</div>`;
+    return `<div class="vf-photo">
+      ${src ? `<img src="${E(src)}" alt="${parent?'主照片':'款式照片'}">` : `<span class="vf-empty" aria-hidden="true">${productUiIcon('image')}</span>`}
+      <div class="vf-photo-body"><span>${label}</span><div class="vf-buttons">
+        <label class="vf-picker">選擇照片<input aria-label="${label}" title="選擇照片" data-upload type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
+        ${own ? `<button type="button" data-act="clear">${parent?'移除':'改用主照片'}</button>` : ''}
+      </div></div>
+      ${photoErrors.has(target) ? `<div class="vf-file" role="alert">${E(photoErrors.get(target))} <button type="button" data-act="discard-file">取消這次選檔</button></div>` : ''}
+      ${pending ? `<small class="vf-file">已選擇 ${E(pending.file.name)}，待儲存</small>` : ''}
+    </div>`;
   }
   async function uploadedPhoto(target, previous, token) {
     const pending = pendingPhotos.get(target);
@@ -111,28 +204,62 @@ function openVariantEditor(productId, initial = {}) {
     const manual=!variantProfile(d.variety);
     const rules=manual?['group','independent','with_main']:isCitrus() && d.count==='30斤'?['full_1']:['standard_3','half_6'];
     const names={group:'依群組設定',independent:'獨立寄送（尚未開放）',with_main:'隨主商品寄送',full_1:'一箱免運',standard_3:'三盒免運',half_6:'六盒免運'};
-    return `<fieldset data-row="${i}"><legend>${E(v.name || '新款式')}</legend>${photo(v)}<div class="vf-grid">
-      ${d.variants.length>1?input('款式名稱','name',v.name,'required maxlength="40" '+(original?'disabled':'')):''}${original&&d.variants.length>1?'<small>顯示名稱請在群組的包裝與顯示中修改。</small>':''}
-      ${input('款式售價（元）','price',v.price,'type="number" min="1" step="1" placeholder="沿用基本售價"')}
-      ${select('販售狀態','status',manual && v.rule==='with_main' ? statuses.filter(s=>s!=='上架') : statuses,v.status)}
-      <label>運費規則<select data-key="rule">${rules.map(k=>`<option value="${k}" ${k==='independent'?'disabled':''} ${v.rule===k?'selected':''}>${names[k]}</option>`).join('')}</select></label>
-      ${manual && v.rule==='with_main'?'<small>僅供後台接單，須搭配主商品。不加運費、不增加寄件數。</small>':''}
-      ${isPear()?'':input(original?'帳面庫存（盒）':'首批庫存（盒）','stock',v.stock,'type="number" step="1" placeholder="未控管" '+(original?'disabled':'min="0"'))+
-        input('保留給後台（盒）','reserve',v.reserve,'required type="number" min="0" step="1"')}
-      </div><label class="vf-check"><input data-key="individual" type="checkbox" ${v.individual?'checked':''}> 含個別包裝</label>
-      ${original?`<button type="button" data-act="stats">查看訂單統計</button> <button type="button" data-act="stock">${isPear()?'按籃補貨':v.stock===null?'設定首批庫存':'補貨'}</button> ${v.stock===null?'':'<button type="button" data-act="reconcile">盤點修正</button>'}`:d.variants.length>1?'<button type="button" data-act="remove">移除此新款</button>':''}</fieldset>`;
+    const canName = !original && d.variants.length>1;
+    const status = manual && v.rule==='with_main' ? statuses.filter(s=>s!=='上架') : statuses;
+    return `<fieldset data-row="${i}">
+      <legend><span>${i+1}</span>${canName?'新增款式':E(v.name || '新款式')}</legend>
+      ${canName?input('款式名稱','name',v.name,'required maxlength="40"'):''}
+      ${photo(v)}
+      <div class="vf-grid">
+        ${input('款式售價（元）','price',v.price,'type="number" min="1" step="1" placeholder="沿用基本售價"')}
+        ${select('販售狀態','status',status,v.status)}
+        <div class="vf-freight"><label>運費規則<select data-key="rule">${rules.map(k=>`<option value="${k}" ${k==='independent'?'disabled':''} ${v.rule===k?'selected':''}>${names[k]}</option>`).join('')}</select></label>
+          <button type="button" data-act="rate-view">查看運費規則</button>
+        </div>
+        <label class="vf-check"><input data-key="individual" type="checkbox" ${v.individual?'checked':''}> 含個別包裝</label>
+      </div>
+      ${manual && v.rule==='with_main'?'<p class="vf-note">僅供後台接單，須搭配主商品。不加運費、不增加寄件數。</p>':''}
+      ${isPear()?'':`<div class="vf-grid vf-stock">
+        ${input(original?'帳面庫存（盒）':'首批庫存（盒）','stock',v.stock,'type="number" step="1" placeholder="未控管" '+(original?'disabled':'min="0"'))}
+        ${input('保留給後台（盒）','reserve',v.reserve,'required type="number" min="0" step="1"')}
+      </div>`}
+      ${original?`<div class="vf-buttons vf-actions"><button type="button" data-act="stats">查看訂單統計</button>
+        <button type="button" data-act="stock">${isPear()?'按籃補貨':v.stock===null?'設定首批庫存':'補貨'}</button>
+        ${v.stock===null?'':'<button type="button" data-act="reconcile">盤點修正</button>'}</div>`:canName?'<button type="button" data-act="remove">移除此新款</button>':''}
+    </fieldset>`;
+  }
+  function updatePriceHints() {
+    const hint = d.basePrice>0 ? '沿用 $'+Number(d.basePrice).toLocaleString('zh-TW') : '沿用基本售價';
+    fields.querySelectorAll('[data-key=price]').forEach(el=>el.placeholder=hint);
   }
   function render() {
     form.querySelector('h2').textContent=existing?'編輯商品':'新增商品';
-    fields.innerHTML=`${photo(d)}<div class="vf-grid">
-      ${select('商品群組','variety',getAdminProductGroupNames(),d.variety,!!existing)}
-      ${input('基本售價（元）','basePrice',d.basePrice,'required type="number" step="1" min="1"')}
-      ${isPear()?input('級別','grade',d.grade,'required maxlength="40" '+(existing?'disabled':''))+
-        select('包裝規格','category',['一般禮盒','兩粒禮盒'],d.category,!!existing)+
-        input('每盒顆數','units',parseInt(d.count)||'','type="number" min="1" step="1" required '+(existing || d.category==='兩粒禮盒'?'disabled':'')):
-        select('包裝規格','count',[...new Set([...specs(),d.count].filter(Boolean))],d.count,!!existing)}
-      </div>${isPear()?`<p>${existing?'同級共用庫存 '+E(existing.stock)+' 顆，B 級預留 '+E(existing.adminReservedStock)+' 顆。':'同品種、同級別共用顆數庫存。'}</p>`:''}
-      <h3>款式庫存與照片</h3>${d.variants.map(renderRow).join('')}<button type="button" data-act="add">＋ 新增款式</button>`;
+    form.querySelector('[data-context]').textContent=existing ?
+      [d.variety,isPear()?d.grade:'',d.count,isPear()?d.category:''].filter(Boolean).join('　/　') : '';
+    fields.innerHTML=`<div class="vf-product">
+      <h3>商品資料</h3>
+      <div class="vf-base">
+        ${photo(d)}
+        <div class="vf-grid">
+          ${select('商品群組','variety',getAdminProductGroupNames(),d.variety,!!existing)}
+          ${isPear()?input('級別','grade',d.grade,'required maxlength="40" '+(existing?'disabled':''))+
+            select('包裝規格','category',['一般禮盒','兩粒禮盒'],d.category,!!existing)+
+            input('每盒顆數','units',parseInt(d.count)||'','type="number" min="1" step="1" required '+(existing || d.category==='兩粒禮盒'?'disabled':'')):
+            select('包裝規格','count',[...new Set([...specs(),d.count].filter(Boolean))],d.count,!!existing)}
+          ${input('基本售價（元）','basePrice',d.basePrice,'required type="number" step="1" min="1"')}
+        </div>
+        <p class="vf-note">款式售價留白時，沿用基本售價。</p>
+        ${isPear()?`<div class="vf-shared"><strong>同級共用庫存</strong><p>${existing?
+          `帳面 ${existing.stock==null?'未控管':E(existing.stock)+' 顆'}　·　B 級預留 ${E(existing.adminReservedStock??0)} 顆`:
+          '同品種、同級別共用顆數庫存。'}</p></div>`:''}
+      </div>
+    </div>
+    <div class="vf-variants">
+      <div class="vf-heading"><h3>販售款式 <span>${d.variants.length}</span></h3><button type="button" data-act="add">＋ 新增款式</button></div>
+      ${d.variants.map(renderRow).join('')}
+      ${existing&&d.variants.length>1?'<p class="vf-note">款式顯示名稱可在群組的「包裝與顯示」修改。</p>':''}
+    </div>`;
+    updatePriceHints();
   }
   const rowIndex=node=>node.closest('[data-row]')?.dataset.row;
   function close(){dialog.close();dialog.remove();}
@@ -145,6 +272,7 @@ function openVariantEditor(productId, initial = {}) {
     const target=d.variants[rowIndex(node)] || d;
     if(key==='units') d.count=node.value+'顆';
     else target[key]=node.type==='checkbox'?node.checked:node.type==='number'?(node.value===''?null:node.valueAsNumber):node.value;
+    if(key==='basePrice')updatePriceHints();
     if(key==='rule' && !variantProfile(d.variety)) {
       if (target.rule==='with_main' && target.status==='上架') target.status='停售';
       render();
@@ -175,6 +303,12 @@ function openVariantEditor(productId, initial = {}) {
     if(!action || busy)return;
     const i=rowIndex(e.target),v=d.variants[i];
     if(action==='close'){if(!dirty || confirm('放棄尚未儲存的修改？'))close();return;}
+    if(action==='rate-view') {
+      const control=e.target.closest('fieldset').querySelector('[data-key=rule]');
+      const caption=[...new Set([isPear()?d.grade:'', d.count, v.name].filter(Boolean))].join(' · ');
+      window.CatalogFreight.view(d.variety, caption, control.value, control.selectedOptions[0]?.textContent || '');
+      return;
+    }
     if(['stock','stats','reconcile'].includes(action)) {
       if(dirty){error.textContent='請先儲存商品，再開啟庫存或訂單統計。';return;}
       close();if(action==='stats')openProductOperationsModal(v.id);else openProductInventoryAdjustmentModal(v.id,action==='reconcile'?'reconcile':'');return;
@@ -184,7 +318,7 @@ function openVariantEditor(productId, initial = {}) {
     if(action==='remove'){discardPendingPhoto(v);d.variants.splice(Number(i),1);}
     if(action==='clear'){discardPendingPhoto(v || d);if(v)v.image='';else d.cover='';}
     dirty=true;render();
-    if(action==='add')fields.querySelectorAll('[data-key=name]')[d.variants.length-1].focus();
+    if(action==='add')fields.querySelector(`[data-row="${d.variants.length-1}"] [data-key=name]`).focus();
   });
   form.addEventListener('submit',async e=>{
     e.preventDefault();if(busy)return;

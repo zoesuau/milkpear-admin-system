@@ -80,6 +80,7 @@
       #reopenPreview footer {margin:14px auto;color:#56675e;text-align:center;font-size:13px}
       @media print {body:has(#reopenPreview[open]) {display:none!important}}
     </style>
+  <link rel="stylesheet" href="./admin-workspace.css?v=v5-fix-20261226">
   </head>
 
   <body>
@@ -108,7 +109,7 @@
       </div>
     </div>
 
-    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=reopen-v1" />
+    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=v5-fix-20261226" />
     <div class="admin-tab-bar">
       <button
         type="button"
@@ -558,8 +559,8 @@
       </div>
     </section>
 
-    <dialog id="adminSeasonDialog" class="admin-season-dialog" aria-label="歷史訂單與產季結束">
-      <div class="admin-season-dialog-close"><button type="button" onclick="document.getElementById('adminSeasonDialog').close()">返回訂單列表</button></div>
+    <dialog id="adminSeasonDialog" class="admin-season-dialog" aria-label="歷史訂單">
+      <div class="admin-season-dialog-close"><h2>歷史訂單</h2><span>唯讀</span><button type="button" onclick="document.getElementById('adminSeasonDialog').close()">返回訂單列表</button></div>
       <div id="season-history-page-section"></div>
     </dialog>
 
@@ -575,29 +576,10 @@
         <button type="button" class="admin-settings-item" onclick="openAdminSettings('records')"><strong>系統處理紀錄</strong><span>查看登入、載入時間與操作紀錄</span></button>
         <div class="admin-settings-item admin-settings-push-item"><div id="adminSettingsPushEntry"><span id="adminSettingsPushLoading">手機通知載入中…</span></div><span>管理這台手機的新訂單提醒</span></div>
         <button type="button" class="admin-settings-item" onclick="openAdminSettings('banner')"><strong>前台廣告圖</strong><span>更新客戶下單頁的廣告圖片</span></button>
-        <button type="button" class="admin-settings-item" onclick="openAdminSettings('shipping')"><strong>運費設定</strong><span>查看牛奶梨與日本蜜柑的費率與試算</span></button>
+        <button type="button" class="admin-settings-item" onclick="openAdminSettings('shipping')"><strong>運費設定</strong><span>前往商品管理的運費規則，查看費率及試算</span></button>
         <button type="button" id="adminSignOutButton" class="admin-settings-item" onclick="signOutAdminBrowser()"><strong>登出此瀏覽器</strong><span>清除保存的登入，下次開啟時重新登入</span></button>
       </div>
-<section id="shipping-settings-pane" class="product-banner-admin" data-admin-settings-pane="shipping" hidden>
-  <p>費率適用於使用此方案的商品，同一地址合併計算。</p>
-  <form id="shipping-settings-form">
-    <label>運費方案 <select class="form-control" id="shipping-profile"><option value="pear">牛奶梨</option><option value="mikan" selected>日本蜜柑</option></select></label>
-    <p id="shipping-description"></p>
-    <fieldset><legend>運費（元）</legend><div class="shipping-rates" id="shipping-rates"></div></fieldset>
-    <p>貨到付款每筆另加 $30。</p>
-    <h3>運費試算</h3>
-    <div class="shipping-rates">
-      <label><span id="shipping-five-label">五斤盒數</span><input class="form-control" type="number" id="shipping-five" min="0" max="999" step="1" value="4" required></label>
-      <label id="shipping-ten-field">十斤盒數<input class="form-control" type="number" id="shipping-ten" min="0" max="999" step="1" value="0" required></label>
-      <label id="shipping-thirty-field">30 斤箱數<input class="form-control" type="number" id="shipping-thirty" min="0" max="999" step="1" value="0" required></label>
-      <label>寄送區域<select class="form-control" id="shipping-region"><option value="main">本島</option><option value="island">離島</option></select></label>
-    </div>
-    <p><output id="shipping-estimate" aria-live="polite"></output></p>
-    <button type="button" id="shipping-save" disabled onclick="saveAdminShippingSettings()">儲存運費設定</button>
-    <p id="shipping-save-status" role="status"></p>
-  </form>
-</section>
-    <section id="system-records-page-section" data-admin-settings-pane="records" aria-labelledby="adminSettingsTitle" hidden><div id="adminOperationRecords"><div class="order-records-content"><p id="adminStartupSummary" aria-live="polite" style="white-space:pre-line;overflow-wrap:anywhere">正在確認本次完整載入時間…</p>
+<section id="system-records-page-section" data-admin-settings-pane="records" aria-labelledby="adminSettingsTitle" hidden><div id="adminOperationRecords"><div class="order-records-content"><p id="adminStartupSummary" aria-live="polite" style="white-space:pre-line;overflow-wrap:anywhere">正在確認本次完整載入時間…</p>
         <p id="adminReopenSummary" style="white-space:pre-line;overflow-wrap:anywhere"></p>
         <details id="adminCreateTiming" class="hidden">
           <summary>查看建單耗時</summary>
@@ -627,6 +609,15 @@
                 />
               </div>
               <div class="product-banner-preview">
+                <span
+                  id="productBannerPreviewEmpty"
+                  style="
+                    display: none;
+                    color: var(--text-muted);
+                    font-size: 0.85em;
+                  "
+                  >尚未上傳廣告圖，或圖片路徑無法在後台預覽（不影響前台實際顯示）</span
+                >
                 <img
                   id="productBannerPreview"
                   src="assets/banner.png"
@@ -644,15 +635,6 @@
                     ).style.display = 'none';
                   "
                 />
-                <span
-                  id="productBannerPreviewEmpty"
-                  style="
-                    display: none;
-                    color: var(--text-muted);
-                    font-size: 0.85em;
-                  "
-                  >尚未上傳廣告圖，或圖片路徑無法在後台預覽（不影響前台實際顯示）</span
-                >
               </div>
               <button
                 type="button"
@@ -1022,8 +1004,14 @@
 
     <section id="product-page-section" style="display: none">
       <div class="product-management-panel">
+        <nav class="catalog-nav" aria-label="商品管理分頁">
+          <button type="button" aria-pressed="true" aria-controls="catalogPanel" onclick="showCatalogPane(this)">商品清單</button>
+          <button type="button" aria-pressed="false" aria-controls="batchPanel" onclick="showCatalogPane(this)">希望寄出批次</button>
+          <button type="button" id="catalog-shipping-tab" aria-pressed="false" aria-controls="shipping-settings-pane" onclick="showCatalogPane(this)">運費規則</button>
+        </nav>
+        <div id="catalogPanel">
         <div class="product-management-header">
-          <h2>商品管理</h2><div class="product-management-actions">
+          <h2>商品群組</h2><div class="product-management-actions">
             <button type="button" class="product-action-btn primary" onclick="addProductManagementCard()"><i class="fa-solid fa-plus" aria-hidden="true"></i> 新增商品</button>
             <details class="product-header-menu"><summary aria-label="更多商品管理操作"><i class="fa-solid fa-ellipsis-vertical" aria-hidden="true"></i></summary><div class="product-header-menu-items">
               <button type="button" class="product-action-btn secondary" onclick="this.closest('details').open=false;openProductGroupModal()">新增群組</button>
@@ -1037,14 +1025,18 @@
             id="productManagementFeedback"
           ></div>
           <div id="productCatalogReadFeedback" role="status" aria-live="polite" hidden></div>
-          <div><button type="button" class="product-action-btn secondary" id="productStatisticsLoad" onclick="loadProductOperations(true)" disabled>讀取訂單統計</button></div>
-          <div id="productStatisticsFeedback" role="status" aria-live="polite"></div>
           <div class="product-management-toolbar" role="search" aria-label="搜尋商品">
             <div class="product-search-box"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input id="productSearchInput" type="search" aria-label="搜尋商品、級別" placeholder="搜尋商品、級別" oninput="changeProductManagementFilter()"><button type="button" id="productSearchClear" hidden onclick="if(!productUiHasDraft()){document.getElementById('productSearchInput').value='';}changeProductManagementFilter()">清除</button></div>
             <div class="product-filter-fields"><select id="productGroupFilter" aria-label="商品群組篩選" onchange="changeProductManagementFilter()"><option value="">群組：全部</option></select><select id="productStatusFilter" aria-label="商品狀態篩選" onchange="changeProductManagementFilter()"><option value="">狀態：全部</option><option value="上架">狀態：上架</option><option value="僅後台販售">狀態：僅後台販售</option><option value="後台販售，允許超賣">狀態：後台販售，允許超賣</option><option value="停售">狀態：停售</option></select></div>
-            <div id="productFilterResult" class="product-filter-result" role="status" aria-live="polite"></div>
           </div>
+          <div class="catalog-stats">
+            <div id="productFilterResult" class="product-filter-result" role="status" aria-live="polite"></div>
+          <div><button type="button" class="product-action-btn secondary" id="productStatisticsLoad" onclick="loadProductOperations(true)" disabled>讀取訂單統計</button></div>
+          </div>
+          <div id="productStatisticsFeedback" role="status" aria-live="polite"></div>
           <div class="product-card-list" id="product-management-list"></div>
+        </div></div>
+        <div id="batchPanel" hidden>
           <section class="shipping-batch-management" aria-labelledby="shippingBatchManagementTitle">
             <div class="shipping-batch-management-header">
               <div>
@@ -1078,6 +1070,53 @@
             </div>
           </section>
 
+        </div>
+        <div id="catalog-rates-home">
+<section id="shipping-settings-pane" aria-label="運費規則" hidden>
+  <header class="rate-head">
+    <h2>運費規則</h2>
+    <div class="rate-links">
+      <button type="button" id="shipping-return-settings" hidden onclick="openAdminSettings()">返回系統設定</button>
+      <button type="button" id="shipping-reload">重新讀取</button>
+    </div>
+  </header>
+  <form id="shipping-settings-form" data-phase="loading">
+    <div class="rate-pick">
+      <label class="rate-choice">運費方案<select class="form-control" id="shipping-profile" disabled>
+        <option value="mikan" selected>日本蜜柑</option><option value="pear">牛奶梨</option>
+      </select></label>
+      <div class="rate-applies"><span>適用群組</span><strong id="shipping-groups"></strong></div>
+    </div>
+    <div id="rate-context" hidden></div>
+    <div class="rate-workspace" inert>
+      <section class="rate-main">
+        <h3>區域費率</h3>
+        <p id="shipping-description"></p>
+        <table class="rate-grid" aria-label="各區運費（元）">
+          <thead><tr><th scope="col">計費級距</th><th scope="col">本島（元）</th><th scope="col">離島（元）</th></tr></thead>
+          <tbody id="shipping-rates"></tbody>
+        </table>
+        <p class="rate-note">貨到付款每筆另加 $30。</p>
+      </section>
+      <section class="rate-test">
+        <h3>運費試算</h3>
+        <p>依畫面上的費率試算，試算數量不會儲存。</p>
+        <div class="shipping-rates">
+      <label><span id="shipping-five-label">五斤盒數</span><input class="form-control" type="number" id="shipping-five" min="0" max="999" step="1" value="4" required></label>
+      <label id="shipping-ten-field">十斤盒數<input class="form-control" type="number" id="shipping-ten" min="0" max="999" step="1" value="0" required></label>
+      <label id="shipping-thirty-field">30 斤箱數<input class="form-control" type="number" id="shipping-thirty" min="0" max="999" step="1" value="0" required></label>
+      <label>寄送區域<select class="form-control" id="shipping-region"><option value="main">本島</option><option value="island">離島</option></select></label>
+    </div>
+        <div class="rate-result"><output id="shipping-estimate" aria-live="polite"></output><p>未含貨到付款加價</p></div>
+      </section>
+    </div>
+    <div id="rate-special" hidden></div>
+    <div class="rate-footer">
+      <div><p id="shipping-save-status" role="status">正在讀取運費設定…</p><p id="rate-changes" role="status"></p></div>
+      <button type="button" id="shipping-save" disabled onclick="saveAdminShippingSettings()">儲存運費設定</button>
+    </div>
+  </form>
+</section>
         </div>
       </div>
     </section>
@@ -1169,7 +1208,7 @@
       </div>
     </div>
 
-    <div class="modal-overlay" id="productGroupModal" role="dialog" aria-modal="true" aria-labelledby="productGroupModalTitle">
+    <div class="modal-overlay catalog-modal" id="productGroupModal" role="dialog" aria-modal="true" aria-labelledby="productGroupModalTitle">
       <div class="modal-container" style="max-width: 620px">
         <div class="modal-header"><h3 id="productGroupModalTitle">新增商品群組</h3><button type="button" class="modal-close-btn" aria-label="關閉群組設定" onclick="closeProductGroupModal()">×</button></div>
         <form onsubmit="event.preventDefault();saveProductGroup()" style="display:contents">
@@ -1189,8 +1228,8 @@
               <div id="groupFeeRows"></div>
             </div>
             </div><p class="product-inventory-hint">儲存後同步套用群組內商品。已成立訂單不會自動重新計價。</p>
-            <div id="productGroupFeedback" class="product-management-feedback" role="status" aria-live="polite"></div>
           </div>
+          <div id="productGroupFeedback" class="product-management-feedback" role="status" aria-live="polite"></div>
           <div class="modal-footer"><button type="button" class="btn btn-modal-cancel" onclick="closeProductGroupModal()">取消</button><button id="productGroupSubmit" type="submit" class="btn btn-modal-submit">建立群組</button></div>
         </form>
       </div>
@@ -1234,13 +1273,13 @@
       </div>
     </div>
 
-    <div class="modal-overlay" id="productInventoryAdjustmentModal">
+    <div class="modal-overlay catalog-modal" id="productInventoryAdjustmentModal" role="dialog" aria-modal="true" aria-labelledby="productInventoryAdjustmentTitle">
       <div class="modal-container" style="max-width: 440px">
         <div class="modal-header">
           <h3 id="productInventoryAdjustmentTitle">調整庫存</h3>
           <button
             type="button"
-            class="modal-close-btn"
+            class="modal-close-btn" aria-label="關閉庫存調整"
             onclick="closeProductInventoryAdjustmentModal()"
           >
             ×
@@ -1279,12 +1318,12 @@
             class="inventory-adjustment-summary"
             id="productInventoryAdjustmentSummary"
           ></div>
-          <div
+        </div>
+        <div
             class="product-management-feedback"
             id="productInventoryAdjustmentFeedback"
             aria-live="polite"
           ></div>
-        </div>
         <div class="modal-footer">
           <button
             type="button"
@@ -1305,7 +1344,7 @@
       </div>
     </div>
 
-    <div class="modal-overlay" id="productOperationsModal">
+    <div class="modal-overlay catalog-modal" id="productOperationsModal" role="dialog" aria-modal="true" aria-labelledby="productOperationsModalTitle">
       <div class="modal-container" style="max-width: 620px">
         <div class="modal-header">
           <h3 id="productOperationsModalTitle">商品訂單資訊</h3>
@@ -1327,7 +1366,7 @@
       </div>
     </div>
 
-    <div class="modal-overlay" id="shippingBatchModal">
+    <div class="modal-overlay catalog-modal" id="shippingBatchModal" oninput="clearShippingBatchValidation()" role="dialog" aria-modal="true" aria-labelledby="shippingBatchModalTitle">
       <div class="modal-container" style="max-width: 620px">
         <div class="modal-header">
           <h3 id="shippingBatchModalTitle">新增希望寄出批次</h3>
@@ -1383,12 +1422,12 @@
               <small id="shippingBatchOpensOnNote" style="color:#64748b;">留空立即顯示；設定後從當日台灣時間 00:00 開始顯示，客人才可選取。</small>
             </div>
           </div>
-          <div
+        </div>
+        <div
             class="product-management-feedback"
             id="shippingBatchModalFeedback"
             aria-live="polite"
           ></div>
-        </div>
         <div class="modal-footer">
           <button
             type="button"
@@ -1869,11 +1908,11 @@
 
     <script src="./seasonal-shipping.js?v=attached-20261219"></script>
     <link rel="stylesheet" href="./order-edit-review.css?v=20261225">
-    <link rel="stylesheet" href="./variant-editor-20261211.css?v=photo-save-1">
-    <script src="./variant-editor-20261211.js?v=catalog-v14-20261220"></script>
-    <script src="./admin-app.variants-20261211.js?v=reopen-v1"></script>
+    <link rel="stylesheet" href="./variant-editor-20261211.css?v=rows-20261226">
+    <script src="./variant-editor-20261211.js?v=freight-20261226"></script>
+    <script src="./admin-app.variants-20261211.js?v=v5-fix-20261226"></script>
     <script src="./blackcat-pdf-layout.js?v=20261102-short-label-phone-left-v1"></script>
-    <script src="./blackcat-shipping.js?v=season-phase2-20261226"></script>
+    <script src="./blackcat-shipping.js?v=dialogs-20261226"></script>
     <script src="./blackcat-pdf-timing.js?v=20261019-inline-start-v1"></script>
     <script type="module">
       import { mountOrderBadgeVisibility } from './admin-order-badge.js?v=20261030-visible-order-badge-v1';
@@ -1906,8 +1945,14 @@
       document.getElementById('adminSettingsPushLoading')?.remove();
       adminPushControls.button.setAttribute('aria-label', '手機通知');
     </script>
-<script src="./shipping-settings.js?v=20261206-mikan30"></script>
-<script src="./shipping-settings-admin.save-20261206.js"></script>
+<script src="./shipping-settings.js?v=freight-20261226"></script>
+<script src="./shipping-settings-admin.save-20261206.js?v=freight-20261226"></script>
+<dialog id="product-rate-view" aria-labelledby="rate-view-title">
+  <header><div><h2 id="rate-view-title">查看運費規則</h2><p id="rate-view-name"></p></div>
+    <button type="button" id="rate-view-return" autofocus>返回商品編輯</button></header>
+  <div id="rate-view-body"></div>
+</dialog>
+<script src="./catalog-freight.js?v=v5-fix-20261226"></script>
 <dialog id="product-setting-confirmation" aria-labelledby="product-setting-confirmation-title">
   <form method="dialog">
     <h3 id="product-setting-confirmation-title">確認商品設定</h3>

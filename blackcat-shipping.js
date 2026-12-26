@@ -315,8 +315,8 @@
     const issuedDialog = document.createElement("dialog");
     issuedDialog.id = "blackcatIssuedDialog";
     issuedDialog.setAttribute("aria-labelledby", "blackcatIssuedTitle");
-    issuedDialog.setAttribute("aria-describedby", "blackcatIssuedText");
-    issuedDialog.innerHTML = '<h3 id="blackcatIssuedTitle">這筆訂單已建單／曾匯出</h3><p id="blackcatIssuedText"></p><div class="bc-confirm-actions"><button type="button" id="blackcatIssuedCancel" autofocus>取消</button><button type="button" id="blackcatIssuedConfirm">確認選取</button></div>';
+    issuedDialog.setAttribute("aria-describedby", "blackcatIssuedText blackcatIssuedQuestion");
+    issuedDialog.innerHTML = '<h3 id="blackcatIssuedTitle">這筆訂單已建單／曾匯出</h3><p id="blackcatIssuedText" tabindex="0"></p><strong id="blackcatIssuedQuestion">確認要作廢舊訂單，取得新單號嗎？</strong><div class="bc-confirm-actions"><button type="button" id="blackcatIssuedCancel" autofocus>取消</button><button type="button" id="blackcatIssuedConfirm">確認選取</button></div>';
     document.body.appendChild(issuedDialog);
     byId("blackcatIssuedCancel").onclick = () => issuedDialog.close();
     byId("blackcatIssuedConfirm").onclick = () => {
@@ -505,8 +505,9 @@
         byId("blackcatIssuedConfirm").textContent = "確認補印";
         node.checked = false;
         issuedSelection = { c, node, epoch: view.epoch };
-        byId("blackcatIssuedText").textContent = `${c.recipientName}｜${c.orderNo}\n\n${history}${changed}\n\n確認要作廢舊訂單，取得新單號嗎？`;
+        byId("blackcatIssuedText").textContent = `${c.recipientName}｜${c.orderNo}\n\n${history}${changed}`;
         byId("blackcatIssuedDialog").showModal();
+        byId("blackcatIssuedText").scrollTop = 0;
         return;
       }
       if (node.checked) view.selected.set(c.orderNo, c.hasHistory ? "reprint" : "initial"); else view.selected.delete(c.orderNo);
@@ -985,6 +986,14 @@
         pdfWindow.document.title = "宅配單生成中…";
         pdfWindow.document.body.textContent = "宅配單生成中… 完成後會自動顯示 PDF，請勿重複建單。";
         const waiting = pdfWindow.document;
+        if (waiting.head && waiting.createElement && waiting.body.style) {
+          const viewport = waiting.createElement('meta');
+          viewport.name = 'viewport';
+          viewport.content = 'width=device-width, initial-scale=1';
+          waiting.head.appendChild(viewport);
+          waiting.documentElement.lang = 'zh-Hant';
+          waiting.body.style.cssText = 'display:grid;align-content:center;box-sizing:border-box;min-height:100dvh;max-width:34rem;margin:auto;padding:24px;background:#f5f8f5;color:#1c382e;font:600 18px/1.8 system-ui,sans-serif;text-align:center';
+        }
         pdfWindow.setTimeout?.(() => {
           if (waiting.title !== "宅配單生成中…") return;
           waiting.title = "請查看宅配單進度";

@@ -1,24 +1,251 @@
-#variantDialog{width:min(680px,calc(100% - 24px));max-height:90dvh;padding:0;border:1px solid #d4dfd5;border-radius:14px;background:#fffdf8;color:#28372c}
-#variantDialog::backdrop{background:#172b2099}
-#variantDialog form{padding:clamp(14px,3vw,26px);font:inherit}
-#variantDialog header,#variantDialog footer,#variantDialog .vf-photo{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-#variantDialog header{justify-content:space-between}#variantDialog footer{justify-content:flex-end}
-#variantDialog h2,#variantDialog h3{font-size:1.2rem;margin:12px 0}
-#variantDialog .vf-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-#variantDialog fieldset{background:#f2f5ed;border:1px solid #d4dfd5;min-width:0;margin:14px 0;padding:14px;border-radius:10px}
-#variantDialog legend{font-weight:bold;padding:0 6px}
-#variantDialog label{display:grid;gap:4px;font-weight:600}
-#variantDialog input,#variantDialog select,#variantDialog button{font:inherit;max-width:100%;min-width:0}
-#variantDialog input,#variantDialog select{padding:8px;border:1px solid #b8c7bc;border-radius:6px;width:100%}
-#variantDialog button{border:1px solid #b8c7bc;background:white;color:#315c46;border-radius:7px;padding:8px 12px;cursor:pointer}
-#variantDialog .primary{background:#315c46;color:white}
-#variantDialog .vf-photo{margin:8px 0 16px}#variantDialog .vf-photo label{flex:1;min-width:120px}
-#variantDialog .vf-photo img{width:76px;height:76px;object-fit:cover;border-radius:6px}
-#variantDialog .vf-check{display:flex;align-items:center;margin:10px 0}#variantDialog .vf-check input{width:auto}
-#variantDialog [role=alert]{color:#8b3123}
-@media(max-width:480px){#variantDialog .vf-grid{grid-template-columns:1fr}}
+/* One visible row for one editable product, with an optional shared inventory menu. */
+#catalogPanel .product-variety-body {
+  container:catalog / inline-size;
+  margin:0 0 10px;padding:0;border:0;
+  --cols:minmax(0,1fr) minmax(96px,.4fr) minmax(170px,.7fr) 134px 78px;
+  --gutter:14px;
+  --more:44px;
+}
+#catalogPanel .pc-head,#catalogPanel .pc-row {
+  box-sizing:border-box;display:grid;align-items:center;grid-template-columns:var(--cols);
+  gap:12px;padding:13px calc(var(--more) + var(--gutter)) 13px var(--gutter);
+  width:100%;line-height:1.45;text-align:left;min-width:0;
+  color:var(--ink);background:#fff;border-radius:0;border:0;font-size:15px;font-weight:500;
+}
+#catalogPanel .pc-row {cursor:pointer;min-height:78px}
+#catalogPanel .pc-head {padding-block:10px;color:#52695e;border-block:1px solid #dfe9e2;font-size:13px}
+#catalogPanel .pc-head :nth-child(4) {text-align:right}
+#catalogPanel .pc-head :last-child {text-align:center}
+#catalogPanel .pc-head:has(+.product-card-empty) {display:none}
+#catalogPanel .pc-row:hover,#catalogPanel .pc-main:has(.grade-actions-toggle:hover) .pc-row {background:#f6faf7}
+#catalogPanel .pc-main {position:relative}
+#catalogPanel .pc-item {display:flex;align-items:center;gap:12px;min-width:0}
+#catalogPanel .pc-item :is(.product-card-image,.pc-icon) {
+  display:grid;place-items:center;width:48px;height:48px;flex:0 0 48px;object-fit:cover;
+  border:0;border-radius:9px;background:#f1f4e7;color:#52745f
+}
+#catalogPanel .pc-item .pc-citrus {background:#fff4df}
+#catalogPanel .pc-row .product-row-identity {gap:3px;color:#52665c;font-size:13px;font-weight:450;overflow-wrap:anywhere;text-align:left}
+#catalogPanel .pc-row .product-row-identity small {font:inherit}
+#catalogPanel .pc-row .product-row-identity strong {font-size:17px;font-weight:700;color:#20382c;white-space:normal}
+#catalogPanel [data-grade-match-count] {display:inline-block;max-width:100%}
+#catalogPanel .pc-item small {text-wrap:pretty}
+#catalogPanel .pc-sold {font-size:13px;border-radius:6px;justify-self:start;line-height:1.45;padding:4px 8px;font-weight:650}
+#catalogPanel .pc-sold.live {color:#20623f;background:#e6f5eb}
+#catalogPanel .pc-sold.off {color:#52616b;background:#eff2f3}
+#catalogPanel .pc-sold.limited {color:#81511a;background:#fff3de}
+#catalogPanel .pc-stock {display:grid;gap:3px;line-height:1.5;font-size:14px;font-weight:550;color:#345842;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#catalogPanel .pc-unit {display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap}
+#catalogPanel .pc-unit>span:first-child:not(:last-child) {color:#53685c;font-weight:450;font-size:13px;max-width:100%}
+#catalogPanel .pc-unit>span:last-child {white-space:nowrap}
+#catalogPanel .pc-untracked {color:#607268;font-weight:450}
+#catalogPanel .pc-empty {color:#995317}
+#catalogPanel .pc-short {color:#a12f27}
+#catalogPanel .pc-row .product-admin-price {text-align:right;color:#276043;font-size:19px;line-height:1.4;font-weight:700;overflow-wrap:anywhere;white-space:normal;font-variant-numeric:tabular-nums}
+#catalogPanel .pc-row .pc-range {font-size:16px}
+#catalogPanel .product-admin-price small {display:none}
+#catalogPanel .vf-edit {
+  color:#255e42;display:grid;place-items:center;min-height:38px;font-size:14px;
+  border:1px solid #c6d9cc;border-radius:8px;background:white;font-weight:650
+}
+#catalogPanel .pc-row:hover .vf-edit,#catalogPanel .is-expanded .product-grade-toggle .vf-edit {
+  background:#e8f4ec;border-color:#bad4c4
+}
+#catalogPanel .grade-actions-toggle {
+  position:absolute;right:3px;top:50%;transform:translateY(-50%);background:transparent;
+  color:#305c45;border:0;border-radius:9px;padding:0;width:44px;height:44px;
+  font-size:18px;cursor:pointer;display:grid;place-items:center
+}
+#catalogPanel .grade-actions-toggle:is(:hover,[aria-expanded=true]) {background:#e8f4ec}
+#catalogPanel .grade-actions {
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;
+  border-top:1px solid var(--line);background:#f5f9f6;color:#2a523c;justify-content:flex-end
+}
+#catalogPanel .grade-actions strong {font-size:14px;margin-right:auto}
+#catalogPanel .grade-actions button {min-height:44px;border:1px solid #cdded3;border-radius:8px;background:white;
+  color:#265d42;padding:7px 12px;font-size:14px;font-weight:600;cursor:pointer;line-height:1.4}
+#catalogPanel .grade-actions button:hover {background:#e8f4ec}
+#catalogPanel .grade-actions button i {font-size:12px}
+#catalogPanel .pc-main .product-admin-card {border:0}
+#catalogPanel .product-grade-content {padding:0;position:relative}
+#catalogPanel .product-grade-content:before {content:"";position:absolute;left:24px;top:0;bottom:0;width:2px;background:#c6dccc;pointer-events:none}
+#catalogPanel .product-grade-content .pc-item {padding-left:32px}
+#catalogPanel .product-grade-content .product-row-identity strong {font-size:15px}
+#catalogPanel .product-grade-content .pc-row {min-height:66px;border-top:1px solid #edf2ef;padding-block:10px}
+#catalogPanel .product-grade-content .product-admin-card {border-bottom:0}
+#catalogPanel .product-grade-content .pc-stock {color:#63746b;font-size:13px;font-weight:450}
+#catalogPanel .grade-stock-panel {scroll-margin-block:16px}
+#catalogPanel .grade-stock-panel input {margin-top:6px;scroll-margin-top:110px}
+#catalogPanel .grade-stock-actions button {white-space:normal;min-height:44px}
+@container catalog (max-width:850px) {
+  #catalogPanel :is(.pc-row,.pc-head) {--cols:minmax(0,1fr) 92px 140px 106px 68px;gap:9px;--gutter:8px}
+  #catalogPanel .pc-row .pc-range {font-size:14px}
+  #catalogPanel .pc-item {gap:8px}
+  #catalogPanel .pc-item :is(.product-card-image,.pc-icon) {width:41px;height:41px;flex-basis:41px}
+}
+@container catalog (min-width:650px) and (max-width:710px) {
+  #catalogPanel :is(.pc-row,.pc-head) {--cols:minmax(0,1fr) 82px 116px 105px 62px;gap:6px}
+  #catalogPanel .pc-row .pc-range {font-size:13px}
+}
+@container catalog (width < 650px) {
+  #catalogPanel .pc-head {display:none}
+  #catalogPanel .pc-row {
+    grid-template-columns:minmax(0,1fr) minmax(0,1.45fr) auto;gap:10px 7px;padding:13px 8px;
+    grid-template-areas:"item item money" "status stock action"
+  }
+  #catalogPanel .pc-item {grid-area:item}
+  #catalogPanel .pc-item .product-row-identity strong {font-size:16px}
+  #catalogPanel .pc-row .product-row-identity small {font-size:12px}
+  #catalogPanel .pc-sold {grid-area:status;font-size:12px;max-width:100%;padding:4px 6px}
+  #catalogPanel .pc-row .product-admin-price {grid-area:money;align-self:center;font-size:17px;max-width:110px}
+  #catalogPanel .pc-row .product-admin-price.pc-range {font-size:14px}
+  #catalogPanel .product-admin-price small {display:block;font-size:12px;color:#53675e;font-weight:500}
+  #catalogPanel .pc-stock {grid-area:stock;font-size:13px;justify-self:end}
+  #catalogPanel .pc-unit {gap:1px 6px;font-size:12px;justify-content:space-between}
+  #catalogPanel .pc-row:has(.pc-detailed) {grid-template-areas:"item item money" "status status action" "stock stock stock"}
+  #catalogPanel .pc-detailed {justify-self:stretch;gap:5px;border-top:1px solid #edf2ef;padding-top:8px}
+  #catalogPanel .pc-detailed .pc-unit {display:grid;grid-template-columns:minmax(0,1fr) auto}
+  #catalogPanel .pc-unit>span:first-child:not(:last-child) {font-size:12px}
+  #catalogPanel .vf-edit {grid-area:action;align-self:end;min-height:44px;min-width:68px;font-size:13px;justify-self:end}
+  #catalogPanel .pc-main .vf-edit {margin-left:47px}
+  #catalogPanel .pc-main .pc-stock {align-self:end;min-height:44px;align-content:center}
+  #catalogPanel .pc-main .pc-sold {align-self:end;margin-bottom:9px}
+  #catalogPanel .grade-actions-toggle {top:auto;bottom:13px;right:78px;transform:none}
+  #catalogPanel .grade-actions {gap:6px;padding:10px}
+  #catalogPanel .grade-actions strong {width:100%}
+  #catalogPanel .grade-actions button {justify-content:center;flex:1 0 auto;padding:6px 9px;font-size:13px}
+  #catalogPanel .product-grade-content .pc-row {padding-left:25px}
+  #catalogPanel .product-grade-content .pc-item {padding-left:0}
+  #catalogPanel .product-grade-content:before {left:10px}
+  #catalogPanel .product-grade-content .pc-stock {font-size:12px}
+}
+@container catalog (max-width:325px) {
+  #catalogPanel .pc-row {padding-inline:3px;column-gap:5px}
+  #catalogPanel .pc-main .vf-edit {margin-left:46px}
+  #catalogPanel .pc-item :is(.product-card-image,.pc-icon) {width:34px;height:34px;flex-basis:34px}
+  #catalogPanel .vf-edit {min-width:60px}
+  #catalogPanel .grade-actions-toggle {right:65px}
+  #catalogPanel .pc-row .product-admin-price.pc-range {font-size:13px}
+}
 
-#variantDialog .vf-picker{position:relative;display:inline-block;justify-self:start;padding:6px 12px;border:1px solid #b8c7bc;border-radius:7px;background:white;color:#315c46;cursor:pointer;overflow:hidden}
-#variantDialog .vf-picker input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
-#variantDialog .vf-picker:focus-within{outline:2px solid #315c46;outline-offset:2px}
-#variantDialog .vf-photo small{overflow-wrap:anywhere}
+#catalogPanel .catalog-name small {display:block;margin-top:2px;font-size:12px;font-weight:450;color:#536b5f}
+#catalogPanel .catalog-toggle[aria-expanded=false] .catalog-name small {display:none}
+#catalogPanel .pc-row,#catalogPanel .catalog-toggle,#catalogPanel .grade-actions-toggle {-webkit-tap-highlight-color:rgba(56,110,78,.08)}
+@media (max-width:767px) {
+  #catalogPanel .catalog-name small {display:none}
+  #catalogPanel .catalog-toggle[aria-expanded=true] .product-variety-count[data-stock-mode]::after {content:" · " attr(data-stock-mode)}
+  #catalogPanel .product-variety-count {line-height:1.5}
+  #catalogPanel .vf-edit {min-height:44px}
+}
+
+@media(max-width:365px) {
+  #catalogPanel .catalog-toggle[aria-expanded=true] .product-variety-count[data-stock-mode]::after {display:block;content:attr(data-stock-mode)}
+}
+
+body:has(#variantDialog[open]) {overflow:hidden}
+#variantDialog {
+  --ink:#1c382e; --green:#266348; --line:#d9e4dd; --muted:#53685c; --pad:24px;
+  color:var(--ink);background:#fff;border:0;border-radius:18px;box-shadow:0 20px 80px #13271c35;
+  width:min(1040px,94vw);max-width:100vw;max-height:92dvh;margin:auto;padding:0;overflow:hidden
+}
+#variantDialog::backdrop {background:rgba(20,38,30,.46)}
+#variantDialog form {display:flex;flex-direction:column;max-height:92dvh;font:inherit;line-height:1.45}
+#variantDialog :is(header,footer),#variantDialog :is(.vf-heading,.vf-buttons) {display:flex;align-items:center;gap:10px}
+#variantDialog :is(header,footer) {flex:none;padding:14px var(--pad);background:white}
+#variantDialog header {justify-content:space-between;border-bottom:1px solid var(--line)}
+#variantDialog h2 {font-size:23px;line-height:1.35}
+#variantDialog h3 {font-size:18px;display:flex;align-items:center;gap:9px;min-height:42px}
+#variantDialog header div {min-width:0}
+#variantDialog [data-context] {font-size:14px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#variantDialog footer {justify-content:end;border-top:1px solid var(--line);padding-bottom:max(14px,env(safe-area-inset-bottom))}
+#variantDialog [data-error] {margin-right:auto;max-height:16dvh;overflow:auto;font-size:14px;overflow-wrap:anywhere}
+#variantDialog [role=alert] {color:#982d1e}
+#variantDialog form[inert] [data-error] {color:var(--green)}
+#variantDialog button,#variantDialog .vf-picker {
+  font:inherit;font-size:14px;font-weight:600;border:1px solid #c9d9cf;border-radius:9px;
+  background:white;color:var(--green);min-height:40px;padding:8px 13px;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;white-space:nowrap
+}
+#variantDialog button:hover,#variantDialog .vf-picker:hover {background:#edf6ef;border-color:#99bca7}
+#variantDialog header button {font-size:23px;line-height:1;width:44px;min-height:44px;flex:none}
+#variantDialog footer button {min-height:44px;font-size:16px;padding:10px 22px}
+#variantDialog .primary {background:var(--green);color:white;border-color:var(--green)}
+#variantDialog .primary:hover {background:#1a5036}
+#variantDialog form[inert] .primary {opacity:.65}
+#variantDialog [data-fields] {
+  display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);align-items:start;gap:var(--pad);
+  min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding:18px;
+  background:#f5f8f5;padding:15px var(--pad) var(--pad)
+}
+#variantDialog :is(.vf-base,fieldset) {
+  min-width:0;max-width:100%;background:white;padding:18px;border-radius:12px;border:1px solid var(--line);margin-top:10px
+}
+#variantDialog fieldset {position:relative;display:flow-root}
+#variantDialog fieldset+fieldset {margin-top:16px}
+#variantDialog legend {float:left;width:100%;font-weight:650;font-size:17px;overflow-wrap:anywhere;margin:0 0 14px}
+#variantDialog legend+* {clear:both}
+#variantDialog legend span,#variantDialog h3 span {
+  display:inline-grid;place-items:center;background:#e5f1e9;color:var(--green);border-radius:7px;
+  min-width:26px;min-height:26px;font-size:14px;font-weight:650;margin-right:10px
+}
+#variantDialog .vf-heading {justify-content:space-between}
+#variantDialog .vf-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px 15px}
+#variantDialog .vf-base label:has([data-key=basePrice]) {grid-column:1/-1}
+#variantDialog label,#variantDialog .vf-photo-body {display:grid;gap:5px;font-weight:600;font-size:14px;min-width:0}
+#variantDialog input,#variantDialog select {
+  padding:8px 10px;min-height:44px;border:1px solid #b9ccbf;border-radius:8px;background:white;
+  width:100%;min-width:0;max-width:100%;color:var(--ink);font:inherit;font-size:16px;font-weight:500
+}
+#variantDialog :is(input,select):disabled {background:#f3f6f4;border-color:#e1e8e4;color:#45594e;opacity:1;-webkit-text-fill-color:#45594e}
+#variantDialog select:disabled {appearance:none}
+#variantDialog input::placeholder {color:#617267;opacity:1}
+#variantDialog :focus-visible,#variantDialog .vf-picker:focus-within {outline:2px solid var(--green);outline-offset:2px}
+#variantDialog .vf-check {display:flex;align-items:center;align-self:end;min-height:44px;gap:8px;cursor:pointer}
+#variantDialog .vf-check input {width:18px;height:18px;min-height:0;padding:0;accent-color:var(--green)}
+#variantDialog .vf-buttons {flex-wrap:wrap;gap:6px 9px}
+#variantDialog .vf-actions,#variantDialog [data-act=remove] {margin-top:14px}
+#variantDialog [data-act=remove],#variantDialog .vf-photo [data-act=clear] {color:#944131}
+#variantDialog .vf-photo [data-act=clear] {border:0;padding:5px}
+#variantDialog .vf-photo {display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 14px;align-items:center;margin-bottom:16px}
+#variantDialog label+.vf-photo {margin-top:14px}
+#variantDialog .vf-photo img,#variantDialog .vf-empty {width:76px;height:76px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+#variantDialog .vf-empty {display:grid;place-items:center;background:#f4f8f4;color:#668774;font-size:23px}
+#variantDialog .vf-file {grid-column:1/-1;overflow-wrap:anywhere;font-size:14px}
+#variantDialog .vf-picker {position:relative;overflow:hidden}
+#variantDialog .vf-picker input {position:absolute;inset:0;opacity:0;cursor:pointer;min-height:0;height:100%}
+#variantDialog .vf-note {font-size:14px;line-height:1.55;color:var(--muted);margin-top:8px}
+#variantDialog .vf-shared {background:#eaf5ee;border-radius:9px;padding:12px 14px;font-size:14px;line-height:1.7;color:#29583d;margin-top:16px}
+#variantDialog .vf-stock {margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+@media(min-width:881px) and (min-height:770px) {
+  #variantDialog .vf-product {position:sticky;top:0}
+}
+@media(max-width:880px) {
+  #variantDialog {--pad:16px;width:min(650px,96vw)}
+  #variantDialog [data-fields] {grid-template-columns:minmax(0,1fr);padding-top:8px;gap:14px}
+  #variantDialog :is(.vf-base,fieldset) {padding:14px;margin-top:6px}
+  #variantDialog .vf-product h3 {min-height:34px}
+}
+@media(max-width:600px) {
+  #variantDialog {--pad:14px;width:100vw;border-radius:0;max-height:100dvh}
+  #variantDialog form {height:100dvh;max-height:100dvh}
+  #variantDialog [data-fields] {flex:1;align-content:start}
+  #variantDialog header {padding-top:max(10px,env(safe-area-inset-top));padding-bottom:10px}
+  #variantDialog h2 {font-size:20px}
+  #variantDialog h3 {font-size:17px}
+  #variantDialog [data-context] {font-size:13px}
+  #variantDialog .vf-grid {gap:10px}
+  #variantDialog .vf-photo {gap:8px 10px;margin-bottom:12px}
+  #variantDialog .vf-photo img,#variantDialog .vf-empty {width:62px;height:62px}
+  #variantDialog footer {display:grid;grid-template-columns:1fr 2fr;padding-top:10px;padding-bottom:max(10px,env(safe-area-inset-bottom))}
+  #variantDialog [data-error] {grid-column:1/-1}
+  #variantDialog [data-error]:empty {display:none}
+  #variantDialog button,#variantDialog .vf-picker {min-height:44px;padding:8px 11px}
+  #variantDialog footer button {padding:8px 12px}
+  #variantDialog :is(.vf-note,.vf-shared) {font-size:13px}
+}
+@media(max-width:380px) {
+  #variantDialog {--pad:10px}
+  #variantDialog .vf-grid {grid-template-columns:minmax(0,1fr)}
+  #variantDialog :is(.vf-base,fieldset) {padding:12px}
+}
+#catalogPanel .vf-category {display:inline-block;max-width:100%;overflow-wrap:anywhere}

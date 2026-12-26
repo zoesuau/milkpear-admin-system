@@ -1162,6 +1162,7 @@
       }
 
       function clearAdminAuthSession() {
+        if (typeof resetCatalogView === "function") resetCatalogView();
         for (const id of ["adminSeasonDialog"]) {
           const dialog = document.getElementById(id);
           if (dialog?.open) dialog.close?.();
@@ -2145,7 +2146,7 @@
         document.getElementById("adminSettingsSeasonEntry").hidden = ORDER_SYSTEM_CONFIG.features?.adminSeasonPreparation !== true;
         page.querySelectorAll("[data-admin-settings-pane]").forEach(panel => { panel.hidden = panel.dataset.adminSettingsPane !== section; });
         if (section === "banner") void loadAdminBannerSettings();
-        if (section === "shipping") void loadAdminShippingSettings();
+        if (section === "shipping") openAdminSettings("shipping");
       }
       function setAdminBannerFeedback(message, type = "") {
         const feedback = document.getElementById("adminBannerSettingsFeedback");
@@ -2402,7 +2403,7 @@
             });
             await load("link", "admin-seasons.css?v=season-phase1-20261226");
             await load("script", "admin-seasons-core.js?v=season-phase1-20261226");
-            await load("script", "admin-seasons.js?v=season-phase1-20261226");
+            await load("script", "admin-seasons.js?v=v5-fix-20261226");
           })().catch(error => { adminSeasonModuleFlight = null; throw error; });
           await adminSeasonModuleFlight;
           if (openId !== adminSeasonOpenId || String((window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "") !== token) return;
@@ -2433,6 +2434,14 @@
 
       function switchAdminTab(tabName, settingsSection = "menu") {
         if (tabName === "settings" && !(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) { showAdminAuthOverlay("請先登入後台。", true); return; }
+        if (tabName === "settings" && settingsSection === "shipping") {
+          tabName = "products";
+          if (productUiHasDraft()) {
+            switchAdminTab("products");
+            setProductManagementFeedback("請先儲存或取消目前的商品編輯，再查看運費規則。", "error");
+            return;
+          }
+        }
         if (tabName === "systemRecords") { openAdminSettings("records"); return; }
         const normalizedTabName =
           ADMIN_TAB_NAMES.has(tabName) &&
@@ -2486,8 +2495,9 @@
         });
 
         if (normalizedTabName === "products") {
-          void fetchAdminProductCatalogFromGas();
-          renderProductManagement();
+          if (settingsSection === "shipping") showCatalogPane(document.getElementById("catalog-shipping-tab"), true);
+          else if (document.getElementById("catalog-shipping-tab")?.getAttribute("aria-pressed") === "true") window.CatalogFreight?.enter(false);
+          else void fetchAdminProductCatalogFromGas();
           if (!adminShippingBatchesLoaded) fetchAdminShippingBatchesFromGas();
         }
         if (normalizedTabName === "shippingPrint") {
@@ -2540,6 +2550,17 @@
         if (rankDifference) return rankDifference;
         const dateDifference = String(a.shippingStartDate || "").localeCompare(String(b.shippingStartDate || ""));
         return (closed(a) ? -dateDifference : dateDifference) || String(a.batchId || "").localeCompare(String(b.batchId || ""));
+      }
+
+      let shippingBatchReadVersion = 0;
+      function setShippingBatchSubmitting(submitting) {
+        adminShippingBatchSubmitting = submitting;
+        // Ignore a refresh started before this write. Its snapshot may already be stale.
+        if (submitting) shippingBatchReadVersion++;
+        document.querySelectorAll("#batchPanel .shipping-batch-management-actions button")
+          .forEach(button => { button.disabled = submitting; });
+        // Re-evaluate canDelete only after the submitting flag is up to date.
+        renderShippingBatchManagement();
       }
 
       function renderShippingBatchManagement() {
@@ -2596,9 +2617,13 @@
             `;
           })
           .join("");
+        if (adminShippingBatchSubmitting) {
+          list.querySelectorAll("button").forEach(button => { button.disabled = true; });
+        }
       }
 
       async function fetchAdminShippingBatchesFromGas(force = false) {
+        if (adminShippingBatchSubmitting) return null;
         if (adminShippingBatchesLoaded && !force) {
           renderShippingBatchManagement();
           return adminShippingBatches;
@@ -2613,6 +2638,7 @@
           );
           return null;
         }
+        const readVersion = ++shippingBatchReadVersion;
         setShippingBatchManagementFeedback("讀取批次資料中...");
         try {
           const response = await fetchWithTimeout(
@@ -2628,6 +2654,7 @@
             ADMIN_READ_PRODUCT_CATALOG_TIMEOUT_MS,
           );
           const payload = await response.json();
+          if (readVersion !== shippingBatchReadVersion) return null;
           if (
             !response.ok ||
             payload?.ok !== true ||
@@ -2645,6 +2672,7 @@
           renderShippingBatchManagement();
           return adminShippingBatches;
         } catch (error) {
+          if (readVersion !== shippingBatchReadVersion) return null;
           console.error("讀取希望寄出批次失敗", error);
           adminShippingBatchesLoaded = false;
           setShippingBatchManagementFeedback(
@@ -2718,6 +2746,7 @@
       }
 
       function selectShippingBatchRangeDay(date) {
+        clearShippingBatchValidation();
         const start = document.getElementById("shippingBatchStartDate");
         const end = document.getElementById("shippingBatchEndDate");
         if (!shippingBatchSelectingEnd) {
@@ -2763,7 +2792,43 @@
         }
       }
 
+      // Keep the long editor body independent from its heading and actions.
+      function showCatalogModal(modal) {
+        if (!modal) return;
+        const trigger = document.activeElement;
+        modal.classList.add("open");
+        modal.querySelector(".modal-body").scrollTop = 0;
+        modal.querySelector(".modal-close-btn").focus({preventScroll:true});
+        const onKey = event => {
+          if (event.key !== "Tab") return;
+          const nodes = [...modal.querySelectorAll("button:enabled,input:enabled,select:enabled,textarea:enabled,summary,a[href]")]
+            .filter(el => el.tabIndex >= 0 && el.getClientRects().length);
+          const first = nodes[0], last = nodes[nodes.length - 1];
+          if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+            event.preventDefault();
+            (event.shiftKey ? last : first)?.focus();
+          }
+        };
+        modal.addEventListener("keydown",onKey);
+        const observer = new MutationObserver(() => {
+          if (modal.classList.contains("open")) return;
+          observer.disconnect();
+          modal.removeEventListener("keydown",onKey);
+          if (trigger?.isConnected && !document.querySelector("dialog[open],.modal-overlay.open")) trigger.focus({preventScroll:true});
+        });
+        observer.observe(modal,{attributes:true,attributeFilter:["class"]});
+      }
+
+      function clearShippingBatchValidation() {
+        const message = document.getElementById("shippingBatchModalFeedback");
+        if (message?.hasAttribute("data-validation")) {
+          message.textContent = "";
+          message.removeAttribute("data-validation");
+        }
+      }
       function openShippingBatchModal(batchId = "") {
+        if (adminShippingBatchSubmitting) return;
+        clearShippingBatchValidation();
         const batch = adminShippingBatches.find(
           (item) => String(item.batchId || "") === String(batchId || ""),
         );
@@ -2808,7 +2873,7 @@
               : "";
         }
         if (title) title.innerText = batch ? "編輯希望寄出批次" : "新增希望寄出批次";
-        document.getElementById("shippingBatchModal")?.classList.add("open");
+        showCatalogModal(document.getElementById("shippingBatchModal"));
       }
 
       function closeShippingBatchModal() {
@@ -2886,6 +2951,7 @@
         if (validationMessage) {
           if (feedback) {
             feedback.className = "product-management-feedback error";
+            feedback.setAttribute("data-validation", "");
             feedback.innerText = validationMessage;
           }
           return;
@@ -2898,7 +2964,8 @@
           return;
         }
 
-        adminShippingBatchSubmitting = true;
+        clearShippingBatchValidation();
+        setShippingBatchSubmitting(true);
         if (saveButton) saveButton.disabled = true;
         if (feedback) {
           feedback.className = "product-management-feedback";
@@ -2934,7 +3001,6 @@
           adminShippingBatchesLoaded = true;
           document.getElementById("shippingBatchModal")?.classList.remove("open");
           setShippingBatchManagementFeedback("已儲存寄出批次。", "success");
-          renderShippingBatchManagement();
         } catch (error) {
           console.error("儲存希望寄出批次失敗", error);
           if (feedback) {
@@ -2945,8 +3011,8 @@
             );
           }
         } finally {
-          adminShippingBatchSubmitting = false;
           if (saveButton) saveButton.disabled = false;
+          setShippingBatchSubmitting(false);
         }
       }
 
@@ -2960,8 +3026,7 @@
         }
         const orderCount = Number(batch.orderCount || 0);
         if (!window.confirm(`刪除「${batch.displayLabel}」？\n\n批次將從管理列表與新訂單選項移除。${orderCount ? `既有 ${orderCount} 筆訂單的批次名稱、日期與出貨狀態會保留。` : "此批次目前沒有訂單。"}\n刪除後無法在此頁恢復。`)) return;
-        adminShippingBatchSubmitting = true;
-        renderShippingBatchManagement();
+        setShippingBatchSubmitting(true);
         setShippingBatchManagementFeedback("正在刪除批次...");
         try {
           const response = await fetchWithTimeout(GAS_ORDERS_API_URL, {
@@ -2988,8 +3053,7 @@
           };
           setShippingBatchManagementFeedback(messages[code] || "刪除結果尚未確認，請重新整理批次資料後確認；歷史訂單不會被刪除。", "error");
         } finally {
-          adminShippingBatchSubmitting = false;
-          renderShippingBatchManagement();
+          setShippingBatchSubmitting(false);
         }
       }
 
@@ -3008,7 +3072,7 @@
         const adminSessionToken = String(
           (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
         ).trim();
-        adminShippingBatchSubmitting = true;
+        setShippingBatchSubmitting(true);
         setShippingBatchManagementFeedback("正在關閉批次...");
         try {
           const response = await fetchWithTimeout(
@@ -3038,7 +3102,6 @@
             `已關閉「${batch.displayLabel}」，既有訂單不受影響。`,
             "success",
           );
-          renderShippingBatchManagement();
         } catch (error) {
           console.error("立即關閉希望寄出批次失敗", error);
           setShippingBatchManagementFeedback(
@@ -3046,13 +3109,60 @@
             "error",
           );
         } finally {
-          adminShippingBatchSubmitting = false;
+          setShippingBatchSubmitting(false);
         }
       }
 
 // Product management presentation. Mutations use the existing field-save protocol.
 const productManagementView = { query: '', group: '', status: '' };
 const productGradeOpenState = new Map();
+const catalogExpanded = new Set();
+const catalogSearchCollapsed = new Set();
+function resetCatalogView() {
+  window.CatalogFreight?.reset();
+  productGradeOpenState.clear();
+  catalogExpanded.clear();
+  catalogSearchCollapsed.clear();
+  document.getElementById('product-management-list')?.replaceChildren();
+}
+function showCatalogPane(button, fromSettings = false) {
+  if (productUiHasDraft()) {
+    setProductManagementFeedback('請先完成目前的商品編輯。', 'error');
+    return;
+  }
+  for (const tab of button.parentElement.querySelectorAll('button')) {
+    tab.setAttribute('aria-pressed', String(tab === button));
+    document.getElementById(tab.getAttribute('aria-controls')).hidden = tab !== button;
+  }
+  if (button.id === 'catalog-shipping-tab') window.CatalogFreight.enter(fromSettings);
+}
+function displayCatalogGroup(group) {
+  const name = group.dataset.variety;
+  const open = (productManagementView.query.trim() ? !catalogSearchCollapsed.has(name) : catalogExpanded.has(name)) || !!group.querySelector('.editing');
+  group.querySelector('.catalog-toggle').setAttribute('aria-expanded', String(open));
+  group.querySelector('.product-variety-body').hidden = !open;
+}
+function toggleCatalogGroup(button) {
+  const group = button.closest('.product-variety-group');
+  if (group.querySelector('.editing')) return setProductManagementFeedback('請先完成級別編輯再收合。','error');
+  const name = group.dataset.variety;
+  const open = button.getAttribute('aria-expanded') === 'true';
+  if (productManagementView.query.trim()) {
+    if (open) catalogSearchCollapsed.add(name); else catalogSearchCollapsed.delete(name);
+  }
+  if (open) catalogExpanded.delete(name); else catalogExpanded.add(name);
+  displayCatalogGroup(group);
+}
+function toggleCatalogActions(button) {
+  const actions = button.parentElement.nextElementSibling;
+  const open = actions.hidden;
+  for (const other of document.querySelectorAll('.catalog-actions:not([hidden])')) {
+    other.previousElementSibling.querySelector('.catalog-more').setAttribute('aria-expanded','false');
+    other.hidden = true;
+  }
+  actions.hidden = !open;
+  button.setAttribute('aria-expanded', String(open));
+}
 function productUiIcon(name) {
   return `<i class="fa-solid fa-${name}" aria-hidden="true"></i>`;
 }
@@ -3075,6 +3185,7 @@ function changeProductManagementFilter() {
     setProductManagementFeedback('請先儲存或取消目前編輯，再切換搜尋與篩選。', 'error');
     return;
   }
+  catalogSearchCollapsed.clear();
   productManagementView.query = document.getElementById('productSearchInput').value;
   productManagementView.group = document.getElementById('productGroupFilter').value;
   productManagementView.status = document.getElementById('productStatusFilter').value;
@@ -3109,11 +3220,17 @@ function applyProductManagementFilters() {
   list.querySelectorAll('.product-grade-family').forEach(family => {
     const visible = [...family.querySelectorAll('.product-admin-card')].filter(card => !card.hidden);
     family.hidden = !visible.length && !family.classList.contains('editing');
-    const matched = family.querySelector('[data-grade-match-count]');
-    if (matched) matched.textContent = `${visible.length} 種販售組合`;
-    // Searches reveal matching rows without changing the user's normal accordion state.
-    const open = Boolean(productManagementView.query.trim()) || productGradeOpenState.get(family.dataset.gradeKey) === true || family.classList.contains('editing') || !!family.querySelector('.product-admin-card.editing');
-    setProductGradeExpanded(family, open);
+    const button = family.querySelector('.product-grade-toggle');
+    if (!button) return;
+    // Narrow the price range along with the visible packages, without changing the grade's identity.
+    const total = family.querySelectorAll('.product-admin-card').length;
+    if (visible.length && (visible.length !== total || button.dataset.filtered)) {
+      const packages = visible.map(card => JSON.parse(card.dataset.variants).map(id => productsById.get(String(id))).filter(Boolean)).filter(rows => rows.length);
+      if (packages.length) button.innerHTML = catalogRowContent(packages,'summary',total);
+      if (visible.length !== total) button.dataset.filtered = 'true';
+      else delete button.dataset.filtered;
+    }
+    setProductGradeExpanded(family, productGradeOpenState.get(family.dataset.gradeKey) === true);
   });
   list.querySelectorAll('.product-variety-group').forEach(group => {
     const count = [...group.querySelectorAll('.product-admin-card')].filter(card => !card.hidden).length;
@@ -3121,7 +3238,13 @@ function applyProductManagementFilters() {
     group.hidden = !count && !selectedEmptyGroup && !!(productManagementView.group || productManagementView.query.trim() || productManagementView.status);
     group.classList.toggle('is-selected-group', productManagementView.group === group.dataset.variety);
     const label = group.querySelector('.product-variety-count');
-    if (label) label.textContent = `${count} 項商品`;
+    const total = group.querySelectorAll('.product-admin-card').length;
+    if (label) label.textContent = count === total ? `${total} 項商品 · ${group.dataset.variantCount} 款式` : `符合 ${count} / ${total} 項商品`;
+    if (group.hidden) {
+      group.querySelector('.catalog-actions').hidden = true;
+      group.querySelector('.catalog-more').setAttribute('aria-expanded','false');
+    }
+    displayCatalogGroup(group);
   });
   let empty = document.getElementById('productFilterEmpty');
   if (!empty) {
@@ -3135,8 +3258,11 @@ function applyProductManagementFilters() {
   document.getElementById('productSearchClear').hidden = !productManagementView.query;
 }
 function setProductGradeExpanded(family, open) {
+  const toggle = family.querySelector('.product-grade-toggle');
+  if (!toggle) return;
   family.classList.toggle('is-expanded', open);
-  family.querySelector('.product-grade-toggle')?.setAttribute('aria-expanded', String(open));
+  toggle.querySelector('.vf-edit').textContent = open ? '收合' : '看組合';
+  toggle.setAttribute('aria-expanded', String(open));
   const body = family.querySelector('.product-grade-content');
   if (body) body.hidden = !open;
 }
@@ -3150,10 +3276,33 @@ function toggleProductGrade(button) {
   productGradeOpenState.set(family.dataset.gradeKey, open);
   setProductGradeExpanded(family, open);
 }
-function renderProductGradeStockSummary(product) {
-  const available = Number.isSafeInteger(product.stock) ? `${Math.max(0, product.stock - (product.adminReservedStock || 0))} 顆` : '未控管';
-  return `<div class="product-grade-stock-summary"><div><span class="grade-stock-caption">前台可售</span><strong>${escapeHtml(available)}</strong></div><p>帳面 ${escapeHtml(product.stock ?? '未控管')} 顆<span> · B級預留 ${escapeHtml(product.adminReservedStock || 0)} 顆</span></p><button type="button" class="grade-edit-toggle" aria-expanded="false" onclick="toggleGradeProductEdit(this)">管理庫存 ${productUiIcon('angle-right')}</button></div>`;
+function closeGradeActions(family) {
+  const button = family?.querySelector('.grade-actions-toggle');
+  if (!button) return;
+  button.setAttribute('aria-expanded','false');
+  family.querySelector('.grade-actions').hidden = true;
 }
+function toggleGradeActions(button) {
+  const family = button.closest('.product-grade-family');
+  const menu = family.querySelector('.grade-actions');
+  const open = menu.hidden;
+  document.querySelectorAll('.grade-actions:not([hidden])').forEach(el=>closeGradeActions(el.closest('.product-grade-family')));
+  button.setAttribute('aria-expanded',String(open));
+  menu.hidden = !open;
+  if (open) menu.scrollIntoView({block:'nearest'});
+}
+document.addEventListener('click',event=>{
+  if (event.target.closest?.('.grade-actions-toggle')) return;
+  document.querySelectorAll('.grade-actions:not([hidden])').forEach(el=>closeGradeActions(el.closest('.product-grade-family')));
+});
+document.addEventListener('keydown',event=>{
+  if (event.key !== 'Escape') return;
+  const menu = document.querySelector('.grade-actions:not([hidden])');
+  if (!menu) return;
+  const family = menu.closest('.product-grade-family');
+  closeGradeActions(family);
+  family.querySelector('.grade-actions-toggle').focus();
+});
 function renderProductGradeFamilies(products) {
   const families = new Map();
   products.forEach(product => {
@@ -3161,24 +3310,45 @@ function renderProductGradeFamilies(products) {
     if (!families.has(key)) families.set(key, []);
     families.get(key).push(product);
   });
-  return [...families.values()].map((items, index) => {
+  return [...families.values()].map(items => {
     const first = items[0];
     if (first.inventoryUnit !== 'fruit') return renderVariantCard(items);
-    const shared = first.inventoryUnit === 'fruit';
     const key = getAdminGradeFamilyKey(first);
-    if (!productGradeOpenState.has(key)) productGradeOpenState.set(key, index === 0);
-    const open = productGradeOpenState.get(key);
-    const contentId = 'product-grade-' + encodeURIComponent(first.id);
-    const available = Number.isSafeInteger(first.stock) ? `${Math.max(0, first.stock - (first.adminReservedStock || 0))} 顆` : '未控管';
-    return `<section class="product-grade-family${shared?' shared-grade-editor':''}${open?' is-expanded':''}" data-grade-key="${escapeHtml(key)}" data-product-id="${escapeHtml(first.id)}">
-      <button type="button" class="product-grade-toggle" aria-expanded="${open}" aria-controls="${escapeHtml(contentId)}" onclick="toggleProductGrade(this)"><strong>${escapeHtml(first.grade.replace(/\s+/g,''))} <span>級別</span></strong><span class="product-grade-overview"><span data-grade-match-count>${items.length} 種販售組合</span>${shared?`<span class="grade-collapsed-stock">可售 ${escapeHtml(available)}</span>`:''}</span>${productUiIcon('chevron-down')}</button>
-      <div class="product-grade-content" id="${escapeHtml(contentId)}" ${open?'':'hidden'}>
-      ${shared ? renderProductGradeStockSummary(first) + `<div class="grade-stock-panel"><div><label>帳面剩餘（未扣 B級預留）</label><strong><span data-grade-stock>${escapeHtml(first.stock)}</span> 顆</strong><small>已扣訂單占用；實際在庫量請用盤點核對。</small></div><label>B級預留（顆）<input data-grade-reserve type="number" min="0" step="1" value="${escapeHtml(first.adminReservedStock||0)}" readonly></label><div><label>前台可售</label><strong><span data-grade-available>${escapeHtml(Math.max(0,first.stock-(first.adminReservedStock||0)))}</span> 顆</strong><small>每箱先預留 3 顆供管理員接單，出貨須再確認。</small></div><div class="grade-stock-actions"><button type="button" class="product-action-btn secondary" onclick="openProductInventoryAdjustmentModal('${escapeHtml(first.id)}')">按籃補貨</button><button type="button" class="product-action-btn secondary" onclick="openProductInventoryAdjustmentModal('${escapeHtml(first.id)}','reconcile')">盤點修正</button></div><div class="grade-inventory-save"><button type="button" class="product-action-btn secondary" onclick="cancelGradeInventoryEdit(this)">取消</button><button type="button" class="product-action-btn primary" onclick="saveProductGradeInventory(this)">儲存 B級預留</button></div></div>` : '<p class="product-inventory-hint">目前依各商品盒數計算庫存。</p>'}
-      <div class="product-grade-variants">${renderVariantCards(items)}</div>
-      ${shared?`<div class="product-grade-footer"><button type="button" class="grade-add-variant" onclick="addGradeProductVariant('${escapeHtml(first.id)}')">${productUiIcon('circle-plus')} 新增販售組合</button><p>${productUiIcon('circle-info')} 此級別的販售組合共用庫存。</p></div>`:''}
-      </div></section>`;
+    const packages = catalogPackages(items);
+    const single = packages.length === 1;
+    const open = !single && productGradeOpenState.get(key) === true;
+    const id = 'product-grade-' + encodeURIComponent(first.id);
+    const label = escapeHtml(first.variety + ' ' + catalogGrade(first));
+    const row = single ? renderVariantCard(packages[0],'single') :
+      `<button type="button" class="product-grade-toggle pc-row" aria-expanded="${open}" aria-controls="${id}" onclick="toggleProductGrade(this)">${catalogRowContent(packages,'summary')}</button>`;
+    return `<section class="product-grade-family shared-grade-editor ${single?'is-single':'is-multiple'}${open?' is-expanded':''}" data-grade-key="${escapeHtml(key)}" data-product-id="${escapeHtml(first.id)}">
+      <div class="pc-main">
+        ${row}
+        <button type="button" class="grade-actions-toggle" aria-expanded="false" aria-label="${label} 級別操作" aria-controls="${id}-actions" title="級別操作" onclick="toggleGradeActions(this)">${productUiIcon('ellipsis')}</button>
+      </div>
+      <div class="grade-actions" id="${id}-actions" hidden>
+        <strong>${label}</strong>
+        <button type="button" class="grade-edit-toggle" aria-expanded="false" aria-controls="${id}-stock" onclick="toggleGradeProductEdit(this)">管理庫存</button>
+        <button type="button" class="grade-add-variant" onclick="addGradeProductVariant(this.closest('.product-grade-family').dataset.productId)">${productUiIcon('circle-plus')} 新增販售組合</button>
+      </div>
+      <div class="grade-stock-panel" id="${id}-stock">
+        <div><label>帳面剩餘（未扣 B級預留）</label><strong data-grade-stock>${first.stock==null?'未控管':escapeHtml(first.stock)+' 顆'}</strong><small>已扣訂單占用；實際在庫量請用盤點核對。</small></div>
+        <label>B級預留（顆）<input data-grade-reserve type="number" min="0" step="1" value="${escapeHtml(first.adminReservedStock||0)}" readonly></label>
+        <div><label>前台可售</label><strong data-grade-available>${catalogAvailableUnits(first) == null ? '未控管' : catalogAvailableUnits(first)+' 顆'}</strong><small>每箱先預留 3 顆供管理員接單，出貨須再確認。</small></div>
+        <div class="grade-stock-actions">
+          <button type="button" class="product-action-btn secondary" onclick="openProductInventoryAdjustmentModal(this.closest('.product-grade-family').dataset.productId)">按籃補貨</button>
+          <button type="button" class="product-action-btn secondary" onclick="openProductInventoryAdjustmentModal(this.closest('.product-grade-family').dataset.productId,'reconcile')">盤點修正</button>
+        </div>
+        <div class="grade-inventory-save">
+          <button type="button" class="product-action-btn secondary" onclick="cancelGradeInventoryEdit(this)">取消</button>
+          <button type="button" class="product-action-btn primary" onclick="saveProductGradeInventory(this)">儲存 B級預留</button>
+        </div>
+      </div>
+      ${single?'':`<div class="product-grade-content" id="${id}" ${open?'':'hidden'}><div class="product-grade-variants">${packages.map(rows=>renderVariantCard(rows,'child')).join('')}</div></div>`}
+    </section>`;
   }).join('');
 }
+
 function toggleGradeProductEdit(button) {
   if (productManagementSaveInFlight || productImageSaveInFlight) return;
   const family = button.closest('.product-grade-family');
@@ -3190,7 +3360,6 @@ function toggleGradeProductEdit(button) {
   const reserve = family.querySelector('[data-grade-reserve]');
   reserve.readOnly = false;
   button.setAttribute('aria-expanded','true');
-  setProductGradeExpanded(family, true);
   setProductManagementFeedback('');
   reserve.focus();
 }
@@ -3317,6 +3486,12 @@ function cancelProductManagementEdit(button) {
           return;
         }
 
+        if (adminProductCatalogLoading && list.querySelector('.product-variety-group')) {
+          document.getElementById('productFilterResult').textContent = '正在更新商品…';
+          refreshProductStatisticsDisplay();
+          return;
+        }
+        const activeActions = list.querySelector('.catalog-actions:not([hidden])')?.parentElement.dataset.variety;
         const draftCards = [...(list.querySelectorAll?.('.product-admin-card.editing') || [])];
         const draftFamilies = [...(list.querySelectorAll?.('.product-grade-family.editing') || [])];
         const sortedProducts = adminProductCatalog
@@ -3332,24 +3507,35 @@ function cancelProductManagementEdit(button) {
         ];
         list.innerHTML = varieties
           .concat(extraVarieties)
-          .map((variety) => {
+          .map((variety, index) => {
             const products = sortedProducts.filter(
               (product) => product.variety === variety,
             );
+            const states = new Set(products.map(p => normalizeAdminProductStatus(p.status)));
+            const mode = products.length === 0 ? '' : products.every(p=>p.inventoryUnit==='fruit') ? '同級共用顆數' : '各款式分開計盒';
+            const status = !states.size ? '尚無商品' : states.size === 1 ? [...states][0] : states.has('上架') ? '部分上架' : states.has('停售') ? '部分後台販售' : '僅後台販售';
             return `
-              <details class="product-variety-group" data-variety="${escapeHtml(variety)}" open>
-                <summary>
-                  <span>${escapeHtml(variety)}</span>
-                  <span class="product-variety-count">${products.length} 項商品</span>
+              <section class="product-variety-group" data-variety="${escapeHtml(variety)}" data-variant-count="${products.length}">
+                <div class="catalog-heading">
+                  <button type="button" class="catalog-toggle" aria-controls="catalogGroup${index}" aria-expanded="false" onclick="toggleCatalogGroup(this)">
+                    <span class="catalog-name">${escapeHtml(variety)}<small>${mode}</small></span>
+                    <span class="product-variety-count" ${mode?'data-stock-mode="'+mode+'"':''}></span>
+                    <span class="catalog-state ${states.has('上架')?'live':states.size && status!=='停售'?'limited':''}">${escapeHtml(status)}</span>
+                  </button>
+                  <button class="catalog-more" type="button" aria-expanded="false" aria-controls="catalogActions${index}" onclick="toggleCatalogActions(this)">群組管理</button>
+                </div>
+                <div class="catalog-actions" id="catalogActions${index}" hidden>
+                  <button type="button" class="product-action-btn secondary" data-group-name="${escapeHtml(variety)}" onclick="openVariantEditor(null,{variety:this.dataset.groupName})">新增商品</button>
+                  <button type="button" class="product-action-btn" data-group-name="${escapeHtml(variety)}" onclick="openCatalogLayout(this.dataset.groupName)">包裝與顯示</button>
                   ${products.some(product => normalizeAdminProductStatus(product.status) !== "停售") ? `<button type="button" class="product-action-btn" data-group-name="${escapeHtml(variety)}" onclick="event.preventDefault();event.stopPropagation();changeVariantGroup(this.dataset.groupName,'pause')">整個群組停售</button>` : ""}
                   ${products.some(p => p.variantInfo?.pausedStatus) ? `<button type="button" class="product-action-btn" data-group-name="${escapeHtml(variety)}" onclick="event.preventDefault();event.stopPropagation();changeVariantGroup(this.dataset.groupName,'resume')">恢復先前販售款式</button>` : ""}
                   ${!["牛奶梨","蔗香梨","日本蜜柑","火燒柑"].includes(variety) ? `<button type="button" class="product-action-btn" data-group-name="${escapeHtml(variety)}" onclick="event.preventDefault();event.stopPropagation();openProductGroupModal(this.dataset.groupName)">編輯群組設定</button><button type="button" class="product-action-btn" data-group-name="${escapeHtml(variety)}" onclick="event.preventDefault();event.stopPropagation();deleteProductGroup(this.dataset.groupName)">刪除群組</button>` : ""}
-                </summary>
-                <div class="product-variety-body"><button type="button" class="product-action-btn" data-group-name="${escapeHtml(variety)}" onclick="openCatalogLayout(this.dataset.groupName)">包裝與顯示</button>
-                  <button type="button" class="product-action-btn secondary" data-group-name="${escapeHtml(variety)}" onclick="openVariantEditor(null,{variety:this.dataset.groupName})">新增商品</button>
+                </div>
+                <div class="product-variety-body" id="catalogGroup${index}" hidden>
+                  <div class="pc-head" aria-hidden="true"><span>商品與規格</span><span>販售狀態</span><span>可售庫存</span><span>基本售價</span><span>操作</span></div>
                   ${products.length ? renderProductGradeFamilies(products) : '<p class="product-card-empty">尚無商品。</p>'}
                 </div>
-              </details>
+              </section>
             `;
           })
           .join("");
@@ -3380,21 +3566,25 @@ function cancelProductManagementEdit(button) {
         for (const draft of draftFamilies) {
           const replacement=[...list.querySelectorAll('.product-grade-family')].find(f=>f.dataset.gradeKey===draft.dataset.gradeKey);
           if(!replacement)continue;
-          const current=adminProductCatalog.find(p=>p.id===draft.dataset.productId);
-          if(current){
-            draft.querySelector('[data-grade-stock]').textContent=current.stock;
-            draft.querySelector('[data-grade-available]').textContent=Math.max(0,current.stock-(current.adminReservedStock||0));
-            draft.querySelector('.product-grade-stock-summary').outerHTML=renderProductGradeStockSummary(current);
-            draft.querySelector('.grade-edit-toggle').setAttribute('aria-expanded','true');
+          // Keep the in-progress reserve input and its original comparison baseline.
+          // The new rows and read-only values reflect the most recent inventory refresh.
+          for (const field of ['[data-grade-stock]', '[data-grade-available]']) {
+            draft.querySelector(field).replaceWith(replacement.querySelector(field));
           }
-          for (const card of draft.querySelectorAll('.product-admin-card')) {
-            const product = adminProductCatalog.find(p=>p.id===card.dataset.productId);
-            const badge = card.querySelector('[data-product-availability]');
-            if (product && badge) badge.outerHTML = renderAdminProductAvailabilityBadge(product);
+          for (const selector of ['.pc-main', '.product-grade-content']) {
+            const previous = draft.querySelector(selector), next = replacement.querySelector(selector);
+            if (previous && next) previous.replaceWith(next);
+            else if (previous) previous.remove();
+            else if (next) draft.append(next);
           }
+          for (const type of ['is-single','is-multiple']) draft.classList.toggle(type,replacement.classList.contains(type));
           replacement.replaceWith(draft);
         }
         applyProductManagementFilters();
+        if (activeActions) {
+          const group = [...list.querySelectorAll('.product-variety-group')].find(el=>el.dataset.variety===activeActions);
+          if (group && !group.hidden) toggleCatalogActions(group.querySelector('.catalog-more'));
+        }
         if (document.getElementById("productStatisticsLoad")) refreshProductStatisticsDisplay();
       }
 
@@ -3558,7 +3748,9 @@ function cancelProductManagementEdit(button) {
         if (!title || !note || !list || !bookedTab || !unshippedTab || !shippedTab) return;
 
         const product = context?.product;
-        title.textContent = product ? `${product.variety || ""} ${product.grade || product.code || ""}｜${product.count || ""}裝` : "商品訂單資訊";
+        title.textContent = product
+          ? [...new Set([product.variety, product.grade, product.count, product.productSeries].filter(Boolean))].join(" · ")
+          : "商品訂單資訊";
         const operations = context?.operations;
         const retry = document.getElementById("productStatisticsRetry");
         const loading = productStatisticsFlight?.key === getProductStatisticsKey();
@@ -3649,7 +3841,7 @@ function cancelProductManagementEdit(button) {
         adminProductOperationsModalCode = String(productId || "");
         adminProductOperationsModalMode = "booked";
         renderProductOperationsModal();
-        document.getElementById("productOperationsModal")?.classList.add("open");
+        showCatalogModal(document.getElementById("productOperationsModal"));
         void loadProductOperations();
       }
 
@@ -4294,7 +4486,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         document.getElementById('groupOffshoreFullFee').value=shipping?.offshore?.full ?? '';
         document.getElementById('groupFeeRows').innerHTML='';renderGroupFeeInputs(shipping || {});toggleGroupShippingFields();
         document.getElementById('productGroupFeedback').textContent='';
-        document.getElementById('productGroupModal').classList.add('open');
+        showCatalogModal(document.getElementById('productGroupModal'));
         (productGroupEditingName?document.getElementById('productGroupSpecs'):field).focus();
       }
       function closeProductGroupModal() {
@@ -4326,16 +4518,17 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         if(!token){feedback.textContent=productGroupErrorMessage('ADMIN_SESSION_REQUIRED');return;}
         productGroupSaveInFlight=true;productManagementSaveInFlight=true;adminProductCatalogMutationEpoch++;
         const controls=[...document.querySelectorAll('#productGroupModal button,#productGroupModal input,#productGroupModal textarea,#product-page-section button,#product-page-section input,#product-page-section select')].map(element=>({element,disabled:element.disabled}));
-        controls.forEach(({element})=>element.disabled=true);feedback.textContent='正在儲存群組設定…';
+        controls.forEach(({element})=>element.disabled=true);feedback.classList.add('is-saving');feedback.textContent='正在儲存群組設定…';
         try{
           const response=await fetchWithTimeout(GAS_ORDERS_API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'adminSaveProductGroup',adminSessionToken:token,groupSettings:config,expectedRevision:productGroupBaseRevision})},20000);
           const result=await response.json();
           if(!response.ok || result?.ok!==true || result.action!=='adminSaveProductGroup' || result.groupName!==config.name || !Array.isArray(result.siteSettings?.productGroupSettings) || !Array.isArray(result.products))throw Error(result?.error || 'PRODUCT_GROUP_SAVE_UNCONFIRMED');
           adminProductCatalogMutationEpoch++;adminSiteSettings={...adminSiteSettings,...result.siteSettings};adminProductCatalog=result.products;adminProductCatalogVersion=String(result.catalogVersion || "");
           productManagementSaveInFlight=false;renderProductManagement();document.getElementById('productGroupModal').classList.remove('open');
+          window.CatalogFreight?.groupSaved(config.name);
           setProductManagementFeedback(`已儲存「${config.name}」群組設定，群組內商品的新訂單會使用目前規則。`,'success');
         }catch(error){feedback.textContent=productGroupErrorMessage(error.message);}
-        finally{controls.forEach(({element,disabled})=>element.disabled=disabled);productGroupSaveInFlight=false;productManagementSaveInFlight=false;adminProductCatalogMutationEpoch++;}
+        finally{feedback.classList.remove('is-saving');controls.forEach(({element,disabled})=>element.disabled=disabled);productGroupSaveInFlight=false;productManagementSaveInFlight=false;adminProductCatalogMutationEpoch++;}
       }
 
       async function deleteProductGroup(name) {
@@ -4495,7 +4688,8 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           input.min = "0";
         }
         if (submit) submit.disabled = true;
-        modal?.classList.add("open");
+        showCatalogModal(modal);
+        document.getElementById("productInventoryAdjustmentSummary").hidden = false;
         setProductInventoryAdjustmentFeedback("正在確認最新庫存與既有訂單…");
         renderProductInventoryAdjustmentPreview();
 
@@ -4577,6 +4771,9 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           renderProductInventoryAdjustmentPreview();
         } catch (error) {
           console.error("讀取商品庫存內容失敗", error);
+          if (adminInventoryAdjustmentContext?.productId === product.id && !adminInventoryAdjustmentContext.ready) {
+            document.getElementById("productInventoryAdjustmentSummary").hidden = true;
+          }
           const details = error.details || {};
           const message = ["INVENTORY_PENDING_CHANGED", "INVENTORY_CLIENT_REFRESH_REQUIRED"].includes(error.message)
             ? "訂單占用量或系統版本已更新，請關閉視窗並重新整理後再試。"
@@ -14104,7 +14301,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
       function buildShippingManifestProductSummary(stats) {
         if (!stats.orderCount) {
-          return '<div class="shipping-manifest-product-lines">商品／箱數統計：—</div>';
+          return "";
         }
         if (!stats.allItemsReliable || !stats.productTotals.size) {
           const totalText =
@@ -14116,6 +14313,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         [...stats.productTotals.values()].forEach((entry) => {
           const label = String(entry?.label || "").trim();
           const qty = Number(entry?.qty || 0);
+          if (!qty) return;
           const product = adminProductCatalog.find(
             (item) => String(item?.id || "").trim() === String(entry?.productId || "").trim(),
           );
@@ -14148,7 +14346,6 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             return a[0].localeCompare(b[0], "zh-Hant", { numeric: true });
           });
         const buildLines = (entries, groupPattern = null) => {
-          if (!entries.length) return "—";
           const displayEntries = entries.map(([label, qty,unit]) => [
             groupPattern
               ? label.replace(groupPattern, "").replace(/^[\s：:｜|-]+/, "").trim() || label
@@ -14167,14 +14364,14 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           : "";
         return `
           <div class="shipping-manifest-product-columns">
-            <div class="shipping-manifest-product-column">
+            ${groups.milk.length ? `<div class="shipping-manifest-product-column">
               <span class="shipping-manifest-product-heading">牛奶梨</span>
               <div class="shipping-manifest-product-lines">${buildLines(groups.milk, /牛奶梨/g)}</div>
-            </div>
-            <div class="shipping-manifest-product-column">
+            </div>` : ""}
+            ${groups.sugar.length ? `<div class="shipping-manifest-product-column">
               <span class="shipping-manifest-product-heading">蔗香梨</span>
               <div class="shipping-manifest-product-lines">${buildLines(groups.sugar, /(蔗香梨|薦香梨)/g)}</div>
-            </div>
+            </div>` : ""}
             ${otherHtml}
             <div class="shipping-manifest-product-total">合計：${escapeHtml(stats.boxTotal)} ${[...stats.productTotals.values()].every(x=>x.unit==="盒")?"盒":"份"}</div>
           </div>
@@ -20700,12 +20897,19 @@ function openCatalogLayout(name){
  const version=adminProductCatalogVersion,group=state.groups.find(g=>g.name===name)
  const products=adminProductCatalog.filter(p=>p.variety===name)
  const dlg=document.createElement('dialog')
- dlg.style.cssText='border:1px solid #ccd8cb;border-radius:14px;width:min(680px,92vw);max-height:88dvh;color:#243d30;box-sizing:border-box'
+ dlg.className='layout-dialog'
+ dlg.setAttribute('aria-label', name+'・包裝與顯示')
  const make=(tag,text,parent=dlg)=>{const el=document.createElement(tag);el.textContent=text;parent.append(el);return el}
- make('h2',name+'・包裝與顯示')
- make('p','包裝規格每行一項。選擇包裝後請核對顯示名稱。此處不會更動每盒顆數、重量、售價或運費。')
- const specs=make('textarea','')
- specs.style.cssText='width:100%;box-sizing:border-box'
+ const top=make('header','')
+ make('h2',name+'・包裝與顯示',top)
+ const dismiss=make('button','關閉',top)
+ const body=make('div','');body.className='layout-body'
+ const settings=make('section','',body);settings.className='layout-settings'
+ const choices=make('div','',settings)
+ make('h3','包裝選項',choices)
+ const specLabel=make('label','包裝規格（每行一項）',choices)
+ const specs=make('textarea','',specLabel)
+ specs.rows=3
  specs.setAttribute('aria-label','包裝規格')
  const defaults=['日本蜜柑','火燒柑'].includes(name)?['5斤','10斤','30斤']:['牛奶梨','蔗香梨'].includes(name)?['一般禮盒','兩粒禮盒']:[]
  specs.value=(group?.specs||[...new Set([...defaults,...products.map(p=>catalogProjection_(p).spec).filter(Boolean)])]).join('\n')
@@ -20715,12 +20919,12 @@ function openCatalogLayout(name){
    grade:['牛奶梨','蔗香梨'].includes(name),count:['牛奶梨','蔗香梨'].includes(name),
    package:true,variants:'auto',photos:true},unit:'盒'
  }
- const optionBox=make('fieldset','')
+ const optionBox=make('fieldset','',settings)
  make('legend','群組顯示欄位',optionBox)
+ const checks=make('div','',optionBox);checks.className='layout-checks'
  const switches={}
  for(const [key,title] of [['group','顯示商品群組'],['name','顯示商品名稱'],['grade','顯示級別'],['package','顯示包裝規格'],['count','顯示每盒顆數']]){
-  const label=make('label','',optionBox)
-  label.style.display='inline-block';label.style.marginRight='12px'
+  const label=make('label','',checks)
   const control=make('input','',label);control.type='checkbox';control.checked=!!options.fields[key]
   label.append(title);switches[key]=control
  }
@@ -20731,16 +20935,23 @@ function openCatalogLayout(name){
  for(const value of ['盒','瓶','組','袋','箱','包','罐','個','件','入','顆','塊','支','份'])defaultUnit.add(new Option(value,value))
  defaultUnit.value=options.unit||'盒'
  const readOptions=()=>({fields:{...Object.fromEntries(Object.entries(switches).map(([k,v])=>[k,v.checked])),variants:variants.value,photos:true},unit:defaultUnit.value})
- const copy=make('select','')
+ make('p','更改顯示欄位會重組全組名稱，變更預設單位會套用到全組。',optionBox)
+ const copy=make('select','',choices)
+ copy.setAttribute('aria-label','複製其他群組的包裝選項')
  copy.add(new Option('複製其他群組的包裝選項',''))
  for(const g of state.groups.filter(g=>g.name!==name))copy.add(new Option(g.name,g.name))
+ const title=make('h3','商品設定與預覽',body)
+ make('small',products.length+' 個款式',title)
+ make('p','選擇包裝後請核對名稱。每盒顆數、重量、售價與運費維持不變。',body)
  const fields=products.map(p=>{
   const view=catalogProjection_(p)
-  const box=make('fieldset','');box.style.cssText='min-width:0;margin:12px 0;border:1px solid #ccd8cb'
-  make('legend',p.code,box)
+  const row=make('section','',body);row.className='layout-item'
+  const box=make('div','',row)
+  const identity=make('h4',view.label||getAdminProductOrderDisplayName(p),box)
+  make('small',p.code,identity)
   const input=(tag,caption)=>{
-   const label=make('label',caption,box);label.style.display='block'
-   const el=make(tag,'',label);el.style.cssText='width:100%;box-sizing:border-box;padding:8px;margin:4px 0'
+   const label=make('label',caption,box)
+   const el=make(tag,'',label)
    el.setAttribute('aria-label',caption)
    return el
   }
@@ -20764,11 +20975,17 @@ function openCatalogLayout(name){
    if(parts.length<3||parts.length>4||parts.length===4&&parts[3]!=='贈品')throw Error('CATALOG_COMPONENTS_INVALID')
    return [parts[0],Number(parts[1]),parts[2],parts[3]==='贈品']
   }))
-  const preview=make('div','',box)
+  const aside=make('aside','',row)
+  make('h4','即時預覽',aside)
+  const preview=make('dl','',aside)
   function show(){
    const s=label.value.trim(),price='$'+formatAdminMoney(p.price)
    preview.replaceChildren()
-   for(const t of ['建單　'+s+'｜'+price,'前台　'+(p.status==='上架'&&p.shippingRule!=='with_main'?s+'｜'+price:'未公開'),'明細　'+s+' × 1'+unit.value,'LINE 預覽　'+s+' 1'+unit.value+' '+price])make('div',t,preview)
+   for(const t of ['建單　'+s+'｜'+price,'前台　'+(p.status==='上架'&&p.shippingRule!=='with_main'?s+'｜'+price:'未公開'),'明細　'+s+' × 1'+unit.value,'LINE 預覽　'+s+' 1'+unit.value+' '+price]){
+    const split=t.indexOf('　')
+    make('dt',t.slice(0,split),preview)
+    make('dd',t.slice(split+1),preview)
+   }
   }
   const generate=()=>{
    const opts=readOptions(),f=opts.fields
@@ -20787,9 +21004,10 @@ function openCatalogLayout(name){
  })
  specs.oninput=()=>fields.forEach(f=>f.sync())
  copy.onchange=()=>{const g=state.groups.find(g=>g.name===copy.value);if(g){specs.value=[...new Set([...list(),...g.specs])].join('\n');specs.oninput()}}
- const message=make('p','')
- const copyBox=make('fieldset','')
- make('legend','複製已儲存的群組設定',copyBox)
+ const bottom=make('footer','')
+ const message=make('p','',bottom);message.setAttribute('role','status')
+ const copyBox=make('details','',body)
+ make('summary','複製已儲存的設定，建立新群組',copyBox)
  make('p','新群組會沿用欄位、包裝、預設單位及運費方案。可以再建立自己的商品。',copyBox)
  const targetName=make('input','',copyBox)
  targetName.placeholder='新的商品群組名稱';targetName.maxLength=40
@@ -20814,8 +21032,8 @@ function openCatalogLayout(name){
   }catch{message.textContent='群組尚未確認建立。請重新整理核對名稱與設定。'}
   finally{copyGroupButton.disabled=false}
  }
- const close=make('button','取消'),save=make('button','儲存設定')
- close.onclick=()=>dlg.close()
+ const close=make('button','取消',bottom),save=make('button','儲存設定',bottom)
+ dismiss.onclick=close.onclick=()=>dlg.close()
  dlg.onclose=()=>dlg.remove()
  save.onclick=async()=>{
   let layout
