@@ -489,3 +489,37 @@ body:has(.catalog-modal.open,#ezcatExportModal.open,#blackcatModal.open) {overfl
   #product-rate-view #shipping-settings-pane {padding:14px 12px max(20px,env(safe-area-inset-bottom))}
   #variantDialog .vf-freight button[data-act=rate-view] {min-height:44px}
 }
+
+/* Margin overrides in the print dialog must not remove the manifest's safety
+   area. Repeat the padding on each physical sheet, including continuations. */
+@media print {
+  @page farmManifest {
+    size: A4 portrait;
+    margin: 0;
+    @bottom-center {
+      height: 10mm;
+      margin-top: -10mm;
+      content: "第 " counter(page) " 頁／共 " counter(pages) " 頁";
+      font-size: 8pt;
+    }
+  }
+  html:has(body.shipping-manifest-printing),
+  body.shipping-manifest-printing {
+    page: farmManifest;
+    background: transparent !important;
+    width: 100% !important;
+    max-width: none;
+    overflow: visible;
+  }
+  body.shipping-manifest-printing #shipping-print-page-section {
+    width: 100% !important;
+    max-width: none;
+    padding: 10mm !important;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  body.shipping-manifest-printing .shipping-manifest-panel { width: 100% !important; background: transparent !important; }
+  body.shipping-manifest-printing .shipping-manifest-table :is(th, td):nth-child(3) { width: 42mm; }
+  body.shipping-manifest-printing .shipping-manifest-table :is(th, td):nth-child(7) { width: 50mm; }
+  body.shipping-manifest-printing .shipping-tracking-list { gap: 1mm; }
+}

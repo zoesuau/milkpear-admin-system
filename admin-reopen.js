@@ -40,9 +40,9 @@
       Number.isSafeInteger(record.expiresAt) && record.expiresAt > Date.now() &&
       record.expiresAt <= Date.now() + 30 * 86400000 ? record.expiresAt : 0;
   }
-  async function cipher(token, salt) {
+  async function cipher(token, salt, purpose = key) {
     const seed = await crypto.subtle.importKey('raw',encode(token),'HKDF',false,['deriveKey']);
-    return crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt,info:encode(key)},seed,
+    return crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt,info:encode(purpose)},seed,
       {name:'AES-GCM',length:256},false,['encrypt','decrypt']);
   }
   function clearView() {
@@ -122,7 +122,78 @@
     measurePreview(box,list.firstElementChild);
     timer=setTimeout(clearView,Math.max(0,expiry-Date.now()));
   }
+  // Ordinary reloads keep the live workspace behind the existing startup lock.
+  // Cold opens may still show the short-lived, read-only preview.
+  const nav = root.performance?.getEntriesByType?.('navigation')?.[0];
+  const reload = nav ? nav.type === 'reload' : root.performance?.navigation?.type === 1;
+  // Paint only the prior navigation label while the login/first-read overlay blocks the page.
+  // No workspace loader or action is started by this hint.
+  function markReloadTab() {
+    if (!reload || !root.AdminEarlyStartupRead) return;
+    try {
+      const tab = sessionStorage.getItem(ns + 'admin-active-tab-v1');
+      const bar = document.querySelector('.admin-tab-bar');
+      const tabs = [...bar.querySelectorAll('.admin-tab-btn')];
+      const active = tabs.find(el => el.dataset.tab === (tab === 'groupOrders' ? 'orders' : tab));
+      if (!active) return;
+      for (const el of tabs) el.classList.toggle('active', el === active);
+      bar.inert = true;
+      document.documentElement.classList.add('admin-restoring');
+    } catch { /* normal auth overlay */ }
+  }
+  function finishReload() {
+    if (!document.documentElement.classList.contains('admin-restoring')) return;
+    document.documentElement.classList.remove('admin-restoring');
+    document.querySelector('.admin-tab-bar').inert = false;
+  }
+  const viewKey = ns + 'reload-view-v1';
+  let viewRevision = 0, lastView = '', restoredView;
+  function clearFilters() {
+    ++viewRevision;
+    restoredView = undefined;
+    lastView = '';
+    try { sessionStorage.removeItem(viewKey); } catch { /* optional storage */ }
+  }
+  async function rememberFilters(view, token) {
+    try {
+      if (!token || !ownerOf(token)) return;
+      const text = JSON.stringify(view);
+      if (text === lastView) return;
+      const revision = ++viewRevision;
+      lastView = text;
+      if (text.length > 4096) { clearFilters(); return; }
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const aes = await cipher(token,salt,viewKey);
+      const data = await crypto.subtle.encrypt({name:'AES-GCM',iv},aes,encode(text));
+      if (revision === viewRevision && ownerOf(token))
+        sessionStorage.setItem(viewKey,JSON.stringify([salt,iv,data].map(b64)));
+    } catch { clearFilters(); }
+  }
+  async function readFilters() {
+    if (!reload) { clearFilters(); return; }
+    try {
+      const saved = sessionStorage.getItem(viewKey);
+      if (!saved) return;
+      const token = JSON.parse(localStorage.getItem(owner)||'null')?.token;
+      if (!ownerOf(token) || saved.length > 24576) { clearFilters(); return; }
+      const revision = viewRevision;
+      const [salt,iv,data] = JSON.parse(saved).map(un64);
+      const aes = await cipher(token,salt,viewKey);
+      const bytes = await crypto.subtle.decrypt({name:'AES-GCM',iv},aes,data);
+      if (revision === viewRevision && ownerOf(token))
+        restoredView = {token, view:JSON.parse(new TextDecoder().decode(bytes))};
+    } catch { clearFilters(); }
+  }
+  const filtersReady = readFilters();
+  function takeFilters(token) {
+    const saved = restoredView;
+    restoredView = undefined;
+    try { if (token && token === saved?.token && ownerOf(token)) return saved.view; } catch { clearFilters(); }
+  }
+
   async function start() {
+    if (reload) return;
     let raw;
     try {
       raw=localStorage.getItem(key);
@@ -162,7 +233,7 @@
     }
   }
   root.AdminReopen = Object.freeze({
-    forget,
+    forget, markReloadTab, filtersReady, takeFilters, rememberFilters, clearFilters,
     accepted(orders,token,elapsed) {
       if (!finished && initialReadMs === null && Number.isFinite(elapsed)) initialReadMs = elapsed;
       tickets.set(orders,{token,epoch:generation});
@@ -174,11 +245,12 @@
       // if there are no changes. A suspended tab cannot extend its own TTL.
       if (ticket && (!unchanged || Date.now()-lastSavedAt>=60000)) void save(orders,ticket);
     },
-    finish() {clearView();if (!finished) updateTiming();finished=true;},
+    finish() {finishReload();clearView();if (!finished) updateTiming();finished=true;},
     synced() {++syncCount;updateTiming();},
     fail() {finished=true;forget();}
   });
   root.addEventListener('storage',e=>{
+    if (e.key===null || e.key===owner) clearFilters();
     if (e.key===null || e.key===owner || (e.key===key && !e.newValue)) {
       ++generation;
       lastSavedAt = 0;

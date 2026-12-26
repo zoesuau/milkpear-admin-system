@@ -307,6 +307,9 @@
 
       function hideAdminAuthOverlay() {
         if (adminAuthBlocksDataLoad || (adminStartupGuardEnabled && !adminInitialOrdersReady)) return;
+        if (!adminViewRestored && adminInitialOrdersReady) {
+          try { restoreAdminTab(); } catch { switchAdminTab("orders"); }
+        }
         window.AdminReopen?.finish();
         const overlay = document.getElementById("adminAuthOverlay");
         if (overlay) overlay.classList.add("hidden");
@@ -1163,6 +1166,7 @@
       }
 
       function clearAdminAuthSession() {
+        window.AdminReopen?.clearFilters?.();
         if (typeof resetCatalogView === "function") resetCatalogView();
         for (const id of ["adminSeasonDialog"]) {
           const dialog = document.getElementById(id);
@@ -2284,7 +2288,7 @@
         document.addEventListener("visibilitychange",()=>{if(!document.hidden)void checkSeasonRevision();});
         setInterval(()=>{if(!document.hidden)void checkSeasonRevision();},30000);
       }
-      async function readSeasonCards(fresh = false) {
+      async function readSeasonCards(fresh = false, routinePoll) {
         // A legacy subset cannot stand in for a complete unarchived workspace.
         const scope = "active";
         const request = ++seasonReadId;
@@ -2295,14 +2299,17 @@
           token, eligible:true, mutationRevision:adminOrderMutationRevision
         });
         const requestId = early?.requestId || "adminReadOrders_"+crypto.randomUUID().replace(/-/g,"");
+        if (routinePoll && !early) routinePoll.trace = window.AdminDiagnostics?.beginOrderPoll?.(requestId);
         const response = early ? await early.response : await fetchAdminRecoverableResponse(GAS_ORDERS_API_URL, {
           method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"},
           body:JSON.stringify({action:"adminReadOrders",seasonView:"v1",adminSessionToken:token,scope,requestId,fresh})
         },20000);
         const data = await response.json();
+        routinePoll?.trace?.observe(data);
         if (request !== seasonReadId || token !== storage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY)) return null;
         if (["ADMIN_SESSION_REQUIRED","ADMIN_ACCESS_DENIED"].includes(data.errorCode || data.error)) {
           window.AdminReopen?.fail();
+          window.AdminReopen?.clearFilters?.();
           storage.removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
           showAdminAuthOverlay("登入已過期，請重新登入後繼續。",true,false,false,true);
           throw Error("ADMIN_SESSION_REQUIRED");
@@ -2511,11 +2518,84 @@
         }
       }
 
+      let adminViewRestored = false;
+      function rememberAdminView() {
+        if (!adminViewRestored || !adminInitialOrdersReady || awaitingAdminOrders()) return;
+        const value = id => document.getElementById(id)?.value || "";
+        const tab = sessionStorage.getItem(ADMIN_ACTIVE_TAB_KEY);
+        const view = {
+          tab, status: currentFilterStatus, source: currentNotificationFilter, page: adminCurrentPage,
+          date: currentDateFilter, day: value("singleShippingDateInput"),
+          start: value("customDateStart"), end: value("customDateEnd"), query: value("searchBar"),
+          manifest: {
+            mode: shippingManifestDateMode, day: shippingManifestSingleDate,
+            start: value("shippingManifestCustomDateStart"), end: value("shippingManifestCustomDateEnd"),
+            query: shippingManifestSearchQuery, sort: shippingManifestSortMode, priority: shippingManifestPrioritySenderKey,
+            filter: shippingManifestSenderFilterMode, sender: shippingManifestSenderFilterKey,
+          },
+          catalog: { ...productManagementView, pane: document.querySelector('.catalog-nav [aria-pressed="true"]')?.getAttribute("aria-controls") },
+          settings: document.querySelector("[data-admin-settings-pane]:not([hidden])")?.dataset.adminSettingsPane,
+        };
+        void window.AdminReopen?.rememberFilters?.(view, window.AdminSessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY));
+      }
+      // Capture committed controls only. No order selection, modal content or pending action.
+      if (window.AdminReopen?.rememberFilters) {
+        let scheduled = false;
+        const remember = () => {
+          if (scheduled || !adminViewRestored || awaitingAdminOrders()) return;
+          scheduled = true;
+          window.setTimeout(() => { scheduled = false; rememberAdminView(); }, 0);
+        };
+        for (const type of ["click","input","change"]) window.addEventListener(type, remember, true);
+      }
+
       function restoreAdminTab() {
-        const storedTabName = String(
-          sessionStorage.getItem(ADMIN_ACTIVE_TAB_KEY) || "orders",
-        ).trim();
-        switchAdminTab(["systemRecords", "seasons", "settings"].includes(storedTabName) ? "orders" : storedTabName);
+        if (adminViewRestored || !adminInitialOrdersReady || awaitingAdminOrders()) return;
+        adminViewRestored = true;
+        const stored = String(sessionStorage.getItem(ADMIN_ACTIVE_TAB_KEY) || "orders").trim();
+        const v = window.AdminReopen?.takeFilters?.(window.AdminSessionStorage.getItem(ADMIN_LINE_SESSION_TOKEN_KEY));
+        if (!v || v.tab !== stored || !ADMIN_TAB_NAMES.has(stored)) {
+          switchAdminTab(stored === "settings" ? "orders" : stored);
+          return;
+        }
+        const put = (id, value) => { document.getElementById(id).value = value || ""; };
+        const date = value => value && adminWorkflowIsValidDate(value) ? value : "";
+        const option = (id, value, fallback) =>
+          [...document.getElementById(id).options].some(o => o.value === value && !o.hidden) ? value : fallback;
+        if (adminOrderWorkspaceComplete && !adminOrderReadMeta.serverFiltered) {
+          currentFilterStatus = option("orderStatusSelect", v.status, "全部");
+          currentNotificationFilter = option("orderSourceSelect", v.source, "全部");
+          currentDateFilter = ["指定單日","自訂","未安排"].includes(v.date) ? v.date : "全部";
+          put("singleShippingDateInput", date(v.day));
+          put("customDateStart", date(v.start));
+          put("customDateEnd", date(v.end));
+          put("searchBar", v.query);
+          adminCurrentPage = v.page || 1;
+          document.getElementById("customDateRange").classList.toggle("active", currentDateFilter === "自訂");
+          if (currentDateFilter === "自訂") {
+            const seed = getCustomCalendarMonthSeed();
+            setCustomCalendarMonth(seed.year, seed.month);
+            renderCustomDateCalendar();
+          }
+          syncAdminSearchMatches();
+          applyCurrentFilter();
+        }
+        const m = v.manifest;
+        shippingManifestSingleDate = date(m.day);
+        put("shippingManifestCustomDateStart", date(m.start));
+        put("shippingManifestCustomDateEnd", date(m.end));
+        shippingManifestSortMode = m.sort;
+        shippingManifestPrioritySenderKey = m.priority;
+        shippingManifestSenderFilterMode = m.filter;
+        shippingManifestSenderFilterKey = m.sender;
+        shippingManifestSearchQuery = m.query;
+        put("shippingManifestSearchInput", m.query);
+        syncShippingManifestDateMode(m.mode);
+        Object.assign(productManagementView, {query:v.catalog.query, group:v.catalog.group, status:v.catalog.status});
+        if (v.catalog.pane === "batchPanel") showCatalogPane(document.querySelector('[aria-controls="batchPanel"]'));
+        const section = stored === "settings" ? v.settings :
+          stored === "products" && v.catalog.pane === "shipping-settings-pane" ? "shipping" : "menu";
+        switchAdminTab(stored, section);
       }
 
       function setShippingBatchManagementFeedback(message, type = "") {
@@ -3174,7 +3254,7 @@ function syncProductManagementFilters() {
   if (!select) return;
   const names = getAdminProductGroupNames();
   select.innerHTML = '<option value="">群組：全部</option>' + names.map(name => `<option value="${escapeHtml(name)}">群組：${escapeHtml(name)}</option>`).join('');
-  if (productManagementView.group && !names.includes(productManagementView.group)) productManagementView.group = '';
+  if (adminProductsReady && productManagementView.group && !names.includes(productManagementView.group)) productManagementView.group = '';
   select.value = productManagementView.group;
   document.getElementById('productStatusFilter').value = productManagementView.status;
   document.getElementById('productSearchInput').value = productManagementView.query;
@@ -7718,7 +7798,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
 
       async function fetchAdminOrdersFromGas(options = {}) {
-        if (seasonViewEnabled) return readSeasonCards(!!options.forceReload);
+        if (seasonViewEnabled) return readSeasonCards(!!options.forceReload, options.routinePoll);
         const requestId = String(
           options.requestId || createAdminDiagnosticRequestId("adminReadOrders"),
         ).slice(0, 160);
@@ -8025,6 +8105,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           return false;
         }
 
+        // A successful startup retry is the first live workspace, just like initial load.
+        if (!adminInitialOrdersReady) {
+          adminOrderWorkspaceComplete = adminOrders.adminReadMeta?.serverFiltered !== true;
+        }
         updateStatsCounters();
         syncAdminSearchMatches();
         applyCurrentFilter();
@@ -8501,6 +8585,8 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           return;
         }
         adminLiveSyncRunning = true;
+        const routinePoll = {};
+        let pollError;
         const reconcileOnResume = adminResumeNeedsCheck;
         const queryRevision = adminOrderQueryRequestId;
         const mutationRevision = adminOrderMutationRevision;
@@ -8510,8 +8596,9 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             adminLiveSyncFailures = recovered ? 0 : adminLiveSyncFailures + 1;
             return;
           }
-          const orders = await fetchAdminOrdersFromGas({ silent: true, liveSync: true, networkRecovery: true });
+          const orders = await fetchAdminOrdersFromGas({ silent: true, liveSync: true, networkRecovery: true, routinePoll });
           if (!Array.isArray(orders) || orders.adminReadMeta?.snapshotStale) {
+            pollError = orders?.adminReadMeta?.snapshotStale ? "WORKSPACE_STALE_DATA" : "UNCONFIRMED";
             adminLiveSyncFailures++;
             if (!adminAuthBlocksDataLoad && !hasBlockingAdminRefreshWork()) {
               setAdminRefreshState(false, "自動同步暫時中斷，保留原訂單；稍後自動重試。");
@@ -8545,11 +8632,13 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           queueAdminCompleteWorkspaceLoad();
           if (reconcileOnResume) await reconcilePendingAdminShipment();
         } catch (error) {
+          pollError = error?.message || "WORKSPACE_READ_FAILED";
           adminLiveSyncFailures++;
           if (!adminAuthBlocksDataLoad) setAdminRefreshState(false, "自動同步暫時中斷，保留原訂單；稍後自動重試。");
         } finally {
           adminLiveSyncRunning = false;
           scheduleAdminLiveOrderSync(Math.min(30000, ADMIN_LIVE_SYNC_INTERVAL_MS * Math.pow(2, adminLiveSyncFailures)));
+          routinePoll.trace?.finish(pollError);
         }
       }
 
@@ -13491,7 +13580,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         setShippingManifestDateMode("single");
       }
 
-      function setShippingManifestDateMode(mode) {
+      function syncShippingManifestDateMode(mode) {
         shippingManifestDateMode = mode;
         document.querySelectorAll(".shipping-print-date-row button").forEach(button => {
           button.classList.toggle("active", button.dataset.shippingManifestMode === mode);
@@ -13511,6 +13600,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         } else {
           shippingManifestCustomDateRangeSelectingEnd = false;
         }
+      }
+
+      function setShippingManifestDateMode(mode) {
+        syncShippingManifestDateMode(mode);
         renderShippingManifest();
         loadCompleteShippingManifestOrders("date_mode");
       }
@@ -14658,7 +14751,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
               String(rule.conditionText || "").trim() === "print"
             ) {
               printRules.push(
-                [...rule.cssRules].map((printRule) => printRule.cssText).join("\n"),
+                [...rule.cssRules]
+                  .filter((printRule) => printRule.type !== CSSRule.PAGE_RULE)
+                  .map((printRule) => printRule.cssText)
+                  .join("\n"),
               );
             }
           });
@@ -14667,7 +14763,12 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const style = document.createElement("style");
         style.id = "shippingManifestPrintMeasurementStyles";
         style.setAttribute("data-purpose", "temporary-print-measurement");
-        style.textContent = printRules.join("\n");
+        style.media = "screen";
+        // Measure at the same A4 width on narrow screens. Actual printing uses
+        // the original print stylesheet, never a second copy of @page rules.
+        style.textContent =
+          printRules.join("\n") +
+          "\nhtml:has(body.shipping-manifest-printing) { width: 210mm !important; }";
         document.head.appendChild(style);
         return style;
       }
@@ -14943,6 +15044,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
 
       function printShippingManifest() {
+        if (document.body.classList.contains("shipping-manifest-printing")) return;
         const { startDate, endDate } = getShippingManifestDateRange();
         const isUndatedQuery = ["pending", "all"].includes(shippingManifestDateMode);
         const rangeKey = isUndatedQuery ? shippingManifestDateMode : `${startDate}|${endDate}`;
@@ -14961,7 +15063,9 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         document.body.classList.add("shipping-manifest-printing");
         const measurementStyles =
           activateShippingManifestPrintMeasurementStyles();
+        let printStarted = false;
         const preparePrintLayout = () => {
+          printStarted = true;
           prepareShippingManifestBlankRowsForPrint(orders);
         };
         const cleanupPrintState = () => {
@@ -14976,8 +15080,15 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         window.addEventListener("beforeprint", preparePrintLayout);
         window.addEventListener("afterprint", cleanupPrintState);
         window.setTimeout(() => {
-          preparePrintLayout();
-          window.print();
+          prepareShippingManifestBlankRowsForPrint(orders);
+          try {
+            window.print();
+          } finally {
+            // A throttled or blocked print can return without either print event.
+            if (!printStarted) window.setTimeout(() => {
+              if (!printStarted && measurementStyles?.isConnected) cleanupPrintState();
+            }, 1000);
+          }
         }, 50);
       }
 
@@ -16974,6 +17085,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           // The production default is complete in one response. An explicit
           // compatibility override retains the page-first path for rollback.
           const adminOrders = await fetchInitialAdminOrdersWithRecovery({ page: 1 });
+          await window.AdminReopen?.filtersReady;
 
           if (!Array.isArray(adminOrders)) {
             return;
@@ -17015,7 +17127,6 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           initialLoadFinished = true;
           window.clearTimeout(initialLoadTimer);
           updateAdminRefreshMeta();
-          restoreAdminTab();
           await waitForAdminStartupPaint();
           window.AdminDiagnostics?.markFlow?.(window.adminStartupFlow, "first_usable");
           if (completeWorkspace) window.AdminDiagnostics?.markFlow?.(window.adminStartupFlow, "ui_updated");

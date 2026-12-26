@@ -279,14 +279,26 @@
     } catch { return false; }
   }
   function finishFlow(handle,options={}) { return markFlow(handle,'complete',options); }
+  // Old seasonal reads had no poll marker. Keep ambiguous successful fragments
+  // under the existing local queue limits, without replaying them on upgrade.
+  // Always send explicit flows, failures and their still-pending companions.
+  function uploadable() {
+    const rows = [...pending.values()];
+    const failed = new Set(rows.filter(e=>e.outcome==='failure').map(e=>e.operationId));
+    return rows.filter(e=>!(e.version==='20261129-admin-early-startup-v1' &&
+      e.action==='adminReadOrders' && /^adminReadOrders_[a-f0-9]{32}$/.test(e.requestId) &&
+      !e.flowId && !failed.has(e.operationId) && e.code==='OK' &&
+      ((e.stage==='REQUEST' && e.outcome==='started') ||
+       (['RESPONSE','RESULT'].includes(e.stage) && e.outcome==='success'))));
+  }
   async function flush() {
     if(uploading || !endpoint || navigator.onLine === false)return;
-    syncQueue(); if(!pending.size){render();return;}
+    syncQueue(); const ready=uploadable(); if(!ready.length){render();return;}
     uploading=true;uploadState='正在背景上傳';render();
     // New timing fields must not push a valid batch beyond the collector's 32 KiB
     // limit. This changes only diagnostic batching, never a business request.
     const batch=[], payload={productId:config.productId,customerId:config.customerId,environment:config.environment,events:batch};
-    for (const event of [...pending.values()].slice(0,20)) {
+    for (const event of ready.slice(0,20)) {
       batch.push(event);
       if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > 32768) {batch.pop();break;}
     }
@@ -298,7 +310,7 @@
       for(const id of result.ack)if(sent.has(id))pending.delete(id);
       write('queue',[...pending.values()]);retry=0;lastUpload=new Date().toLocaleString();uploadState='';
     } catch {retry++;uploadState='上傳暫未成功，紀錄已保留，會自動再試';}
-    finally {clearTimeout(timeout);uploading=false;render();if(pending.size)schedule(Math.min(60000,3000 * 2 ** Math.min(retry,5)));}
+    finally {clearTimeout(timeout);uploading=false;render();if(uploadable().length)schedule(Math.min(60000,3000 * 2 ** Math.min(retry,5)));}
   }
   const labels={REQUEST:'請求開始',RESPONSE:'伺服器回覆',RESULT:'處理結果',RENDER:'畫面更新',RECONCILE:'查回結果',PAGE:'頁面狀態',NETWORK:'網路狀態',AUTH:'登入流程',FLOW:'整段操作'};
   const workspaceCodeLabels={
@@ -350,15 +362,50 @@
   function render(){try{
     renderStartup();
     const el=document.getElementById('adminDiagnosticsText'); if(el)el.textContent=history.length?history.slice().reverse().map(format).join('\n\n'):'目前這個瀏覽器沒有診斷紀錄。';
-    const status=document.getElementById('adminDiagnosticsStatus');if(status)status.textContent=`本機 ${history.length} 筆｜待上傳 ${pending.size} 筆${dropped?'｜超過保存上限／期限 '+dropped+' 筆':''}。${!storageOK?'瀏覽器無法持久保存，關閉後尚未上傳的紀錄可能遺失。':''}${navigator.onLine===false?'目前離線，恢復連線後自動補傳。':uploadState}${lastUpload?' 最近上傳：'+lastUpload:''}`;
+    const ready=uploadable().length, held=pending.size-ready;
+    const status=document.getElementById('adminDiagnosticsStatus');if(status)status.textContent=`本機 ${history.length} 筆｜待上傳 ${ready} 筆${held?'｜舊版讀單僅留本機 '+held+' 筆':''}${dropped?'｜超過保存上限／期限 '+dropped+' 筆':''}。${!storageOK?'瀏覽器無法持久保存，關閉後尚未上傳的紀錄可能遺失。':''}${navigator.onLine===false?'目前離線，恢復連線後自動補傳。':uploadState}${lastUpload?' 最近上傳：'+lastUpload:''}`;
   }catch{}}
   // No body, URL parameters, credentials, order identifiers or raw error messages
   // enter the diagnostic record. Original responses and failures are unchanged.
+  // Only the scheduler registers a fresh seasonal read. Match its exact ID
+  // across the direct-response adapter, without changing the wire payload.
+  const orderPolls = new Map();
+  function beginOrderPoll(requestId) {
+    if (!safeRequestId(requestId)) return;
+    const start=Date.now(), meta={requestId,action:'adminReadOrders'};
+    orderPolls.set(requestId,meta);
+    let failure;
+    return {
+      observe(data) {
+        if (data?.ok!==true) {
+          const code=data?.errorCode || data?.error;
+          failure=code!=='OK' && codes.has(code) ? code : 'ADMIN_ORDERS_READ_FAILED';
+        } else if (data.snapshotStale) failure='WORKSPACE_STALE_DATA';
+        meta.responseContract=observeResponseContract(data,meta.action);
+      },
+      finish(error) {
+        orderPolls.delete(requestId);
+        const http=meta.httpStatus>=400 ? 'HTTP_'+meta.httpStatus : '';
+        if (!http && !failure && !error) return;
+        const code=http || failure || (error==='SEASON_READ_FAILED' ? 'ADMIN_ORDER_SNAPSHOT_PAGE_INVALID'
+          : error==='ADMIN_LIVE_SYNC_RENDER_FAILED' ? 'WORKSPACE_RENDER_FAILED'
+          : codes.has(error) ? error : 'WORKSPACE_READ_FAILED');
+        record({...meta,stage:'RESULT',outcome:'failure',code,elapsedMs:Date.now()-start});
+      }
+    };
+  }
   const requestGroups = new Map();
   window.fetch = async function(input, options) {
     const url=typeof input==='string'?input:input?.url;let action, requestKey, catalogAttempt;
     try {if((url===config.gasApiUrl || url===config.adminDirectResponseUrl) && typeof options?.body==='string'){const body=JSON.parse(options.body);action=body.action==='adminExecuteOrderMutation'?body.mutation?.action:body.action==='adminReadOrderMutationResult'?body.mutationAction:body.action;catalogAttempt=action==='adminReadProductCatalog' ? sanitizeCatalogAttempt(body.diagnosticAttempt) : null;requestKey=safeRequestId(options?.diagnosticRequestId)||body.diagnosticRequestId||body.requestId;}}catch{}
     if(!actions.has(action))return rawFetch(input,options);
+    const poll=action==='adminReadOrders' && orderPolls.get(requestKey);
+    if (poll) {
+      const started=Date.now();
+      const response=await rawFetch(input,options);
+      Object.assign(poll,responseMetadata(response),{httpStatus:response.status,headersMs:Date.now()-started});
+      return response;
+    }
     let operationId=requestKey && requestGroups.get(action+'|'+requestKey);
     if(!operationId){operationId=uuid();if(requestKey){requestGroups.set(action+'|'+requestKey,operationId);if(requestGroups.size>200)requestGroups.delete(requestGroups.keys().next().value);}}
     const requestId=safeRequestId(requestKey);
@@ -380,7 +427,7 @@
     } catch(error) {recordRequest({requestId,operationId,action,stage:'RESULT',outcome:'failure',code:error?.name==='AbortError'?'ABORTED':'NETWORK_ERROR',elapsedMs:Date.now()-start});throw error;}
   };
   const shipIds=new Map();
-  window.AdminDiagnostics={record,flush,render,startupMode,beginFlow,bindRequestToFlow,markFlow,finishFlow, async query(token) {
+  window.AdminDiagnostics={record,flush,render,startupMode,beginOrderPoll,beginFlow,bindRequestToFlow,markFlow,finishFlow, async query(token) {
     if(!token)throw new Error('請先完成管理員登入。');
     const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);
     try {const response=await rawFetch(endpoint+'/query',{method:'POST',headers:{'content-type':'application/json'},signal:controller.signal,body:JSON.stringify({adminSessionToken:token})});const result=await response.json();if(!response.ok||!result.ok)throw new Error('暫時無法讀取集中紀錄，請確認登入或服務狀態。');return result.events.map(format).join('\n\n')||'集中紀錄目前沒有資料。';}finally{clearTimeout(timeout);}

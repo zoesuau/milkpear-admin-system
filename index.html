@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-release-version="20261129-admin-early-startup-v1">
+<html lang="zh-Hant" data-release-version="20261226-sync-print-refresh-v1">
   <head>
     <meta charset="UTF-8" />
     <meta name="admin-release" content="20261106-auth-502-recovery-v1" />
@@ -9,10 +9,10 @@
     />
     <title>出貨後台</title>
     <link rel="preconnect" href="https://sanheyuan-admin-response.zoe-quokka.workers.dev" crossorigin />
-    <link rel="preload" as="script" href="./admin-reopen.js?v=active-20261226" fetchpriority="high" />
+    <link rel="preload" as="script" href="./admin-reopen.js?v=reload-20261226" fetchpriority="high" />
     <link rel="preload" as="script" href="./customer-config.js?v=20261027-settings-spacing-production-v2" />
     <link rel="preload" as="script" href="./admin-direct-response.js?v=20261106-order-read-efficiency-v1" />
-    <link rel="preload" as="script" href="./admin-diagnostics.js?v=20261106-summary-cache-diagnostics-v1" />
+    <link rel="preload" as="script" href="./admin-diagnostics.js?v=poll-diagnostics-20261226-v1" />
     <link rel="preload" as="script" href="./admin-mutation-recovery.js?v=20261019-label-fields-v1" />
     <link rel="preload" as="script" href="./admin-early-startup.js?v=active-20261226" />
     <link rel="preload" as="script" href="./admin-session-storage.js?v=20261128-explicit-signout-v1" />
@@ -20,9 +20,9 @@
     <script src="./customer-config.js?v=20261027-settings-spacing-production-v2"></script>
     <script src="./admin-session-storage.js?v=20261128-explicit-signout-v1"></script>
     <script src="./admin-direct-response.js?v=20261106-order-read-efficiency-v1"></script>
-    <script src="./admin-diagnostics.js?v=20261106-summary-cache-diagnostics-v1"></script>
+    <script src="./admin-diagnostics.js?v=poll-diagnostics-20261226-v1"></script>
     <script src="./admin-early-startup.js?v=active-20261226"></script>
-    <script src="./admin-reopen.js?v=active-20261226"></script>
+    <script src="./admin-reopen.js?v=reload-20261226"></script>
     <script src="./admin-mutation-recovery.js?v=20261019-label-fields-v1"></script>
     <link
       rel="stylesheet"
@@ -83,7 +83,7 @@
       #reopenPreview footer {margin:14px auto;color:#56675e;text-align:center;font-size:13px}
       @media print {body:has(#reopenPreview[open]) {display:none!important}}
     </style>
-  <link rel="stylesheet" href="./admin-workspace.css?v=v5-fix-20261226">
+  <link rel="stylesheet" href="./admin-workspace.css?v=manifest-20261226">
     <link rel="stylesheet" href="./admin-date-menu.css?v=farm-select-20261226">
     <style>
       .order-query-tools .order-dropdown-grid { grid-template-columns:minmax(236px,1.4fr) repeat(2,minmax(0,1fr)); }
@@ -103,6 +103,9 @@
         .shipping-print-date-tools .shipping-print-date-row button { padding:6px 2px; font-size:clamp(13px, 3.5vw, 15px); }
         .shipping-print-date-tools .order-dropdown-grid select { font-size:16px; }
       }
+      .admin-restoring #adminAuthOverlay { background: transparent; align-items: flex-start; padding-top: 116px; }
+      .admin-restoring #adminAuthOverlay .admin-auth-panel { box-shadow: none; border-color: #dbe5dd; }
+      .admin-restoring #adminAuthOverlay ~ section { visibility: hidden; }
       @media (max-width: 359px) {
         .shipping-print-date-tools .shipping-print-date-row { grid-template-columns:1fr 1fr; }
       }
@@ -135,7 +138,7 @@
       </div>
     </div>
 
-    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=date-menu-20261226" />
+    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=sync-print-20261226" />
     <div class="admin-tab-bar">
       <button
         type="button"
@@ -164,6 +167,7 @@
       <button type="button" class="admin-tab-btn" id="adminSettingsOpenButton" data-tab="settings" onclick="openAdminSettings()">系統設定</button>
     </div>
 
+    <script>window.AdminReopen?.markReloadTab?.();</script>
     <section id="order-workspace-section">
       <div class="order-workspace-nav">
         <h2>訂單作業</h2>
@@ -1949,7 +1953,7 @@
     <link rel="stylesheet" href="./order-edit-review.css?v=20261225">
     <link rel="stylesheet" href="./variant-editor-20261211.css?v=rows-20261226">
     <script src="./variant-editor-20261211.js?v=freight-20261226"></script>
-    <script src="./admin-app.variants-20261211.js?v=date-menu-20261226"></script>
+    <script src="./admin-app.variants-20261211.js?v=sync-print-20261226"></script>
     <script defer src="./admin-date-menu.js?v=farm-select-20261226"></script>
     <script src="./blackcat-pdf-layout.js?v=20261102-short-label-phone-left-v1"></script>
     <script src="./blackcat-shipping.js?v=dialogs-20261226"></script>
