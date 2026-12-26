@@ -178,6 +178,7 @@
       let currentDateFilter = "全部";
       let currentNotificationFilter = "全部";
       let shippingManifestDateMode = "today";
+      let shippingManifestSingleDate = "";
       let shippingManifestCustomDateCalendarYear = 0;
       let shippingManifestCustomDateCalendarMonth = 0;
       let shippingManifestCustomDateRangeSelectingEnd = false;
@@ -13368,7 +13369,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
 
       function getShippingManifestDateRange() {
-        if (shippingManifestDateMode === "pending") {
+        if (shippingManifestDateMode === "single") {
+          return { startDate: shippingManifestSingleDate, endDate: shippingManifestSingleDate };
+        }
+        if (shippingManifestDateMode === "pending" || shippingManifestDateMode === "all") {
           return { startDate: "", endDate: "" };
         }
         if (shippingManifestDateMode === "today") {
@@ -13394,20 +13398,67 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         return { startDate: "", endDate: "" };
       }
 
-      function setShippingManifestDateMode(mode, btnElement) {
-        shippingManifestDateMode = [
-          "today",
-          "tomorrow",
-          "custom",
-          "pending",
-        ].includes(mode)
-          ? mode
-          : "today";
-        const row = btnElement?.closest(".shipping-print-date-row");
-        row
-          ?.querySelectorAll("button")
-          .forEach((button) => button.classList.remove("active"));
-        if (btnElement) btnElement.classList.add("active");
+      // 列印和黑貓均取預計出貨日。已寄出的實際日期只用於訂單作業。
+      function shippingManifestExpectedDate(order) {
+        const date = normalizeAdminDateValue(order?.expectedShippingDate || "");
+        return date && adminWorkflowIsValidDate(date) ? date : "";
+      }
+
+      function shippingManifestWorkspace() {
+        if (!adminOrderWorkspaceComplete || adminOrderReadMeta.serverFiltered) return null;
+        const dates = new Map();
+        for (const order of latestAdminOrders) {
+          const id = String(order?.orderNo || "").trim();
+          if (id && String(order.orderStatus || "").trim() !== "已取消")
+            dates.set(id, shippingManifestExpectedDate(order));
+        }
+        return dates;
+      }
+
+      function syncShippingManifestDateSelect() {
+        const select = document.getElementById("shippingManifestDateSelect");
+        if (!select || document.getElementById("shipping-print-page-section")?.style.display === "none") return;
+        const dates = shippingManifestWorkspace();
+        select.disabled = !dates;
+        if (!dates) {
+          select.innerHTML = '<option value="">正在載入日期…</option>';
+          return;
+        }
+        const counts = new Map();
+        for (const date of dates.values()) counts.set(date, (counts.get(date) || 0) + 1);
+        const selected = ["custom", "all", "pending"].includes(shippingManifestDateMode)
+          ? shippingManifestDateMode : getShippingManifestDateRange().startDate;
+        if (selected && /^\d{4}-\d{2}-\d{2}$/.test(selected) && !counts.has(selected)) counts.set(selected, 0);
+        const year = getTaipeiToday().slice(0,4);
+        const options = [new Option("全部日期", "all")];
+        for (const date of [...counts.keys()].filter(Boolean).sort()) {
+          const label = date.slice(0,4) === year
+            ? Number(date.slice(5,7)) + "/" + Number(date.slice(8)) : date.replaceAll("-", "/");
+          options.push(new Option(label + "（" + counts.get(date) + "）", date));
+        }
+        options.push(new Option("未安排日期（" + (counts.get("") || 0) + "）", "pending"),
+          new Option("自定區間…", "custom"));
+        if (options.length !== select.length || options.some((opt,i) =>
+            opt.value !== select.options[i].value || opt.text !== select.options[i].text)) {
+          select.replaceChildren(...options);
+        }
+        select.value = selected;
+      }
+
+      function selectShippingManifestDate(value) {
+        const today = getTaipeiToday();
+        if (value === today) return setShippingManifestDateMode("today");
+        if (value === addDaysToDateString(today, 1)) return setShippingManifestDateMode("tomorrow");
+        if (["all", "custom", "pending"].includes(value)) return setShippingManifestDateMode(value);
+        shippingManifestSingleDate = /^\d{4}-\d{2}-\d{2}$/.test(value) && adminWorkflowIsValidDate(value) ? value : "";
+        setShippingManifestDateMode("single");
+      }
+
+      function setShippingManifestDateMode(mode) {
+        shippingManifestDateMode = mode;
+        document.querySelectorAll(".shipping-print-date-row button").forEach(button => {
+          button.classList.toggle("active", button.dataset.shippingManifestMode === mode);
+        });
 
         const customPanel = document.getElementById(
           "shippingManifestCustomDateRange",
@@ -13756,6 +13807,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const startDate = normalizeAdminDateValue(startDateString);
         const endDate = normalizeAdminDateValue(endDateString);
         const isPendingDateMode = shippingManifestDateMode === "pending";
+        if (shippingManifestDateMode === "all") {
+          return shippingManifestRemoteRangeKey === "all"
+            ? shippingManifestRemoteOrders.filter(order => shippingManifestOrderMatchesSearch(order, shippingManifestSearchQuery))
+            : [];
+        }
         if (isPendingDateMode) {
           const sourceOrders =
             shippingManifestRemoteRangeKey === "pending"
@@ -13763,7 +13819,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
               : !seasonViewEnabled && adminOrderWorkspaceComplete ? latestAdminOrders : [];
           return sourceOrders
               .filter((order) => String(order?.orderStatus || "").trim() !== "已取消")
-              .filter((order) => !normalizeAdminDateValue(order?.expectedShippingDate || ""))
+              .filter((order) => !shippingManifestExpectedDate(order))
               .filter((order) =>
                 shippingManifestOrderMatchesSearch(
                   order,
@@ -13924,6 +13980,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         if (["ADMIN_SESSION_REQUIRED", "ADMIN_SESSION_VALIDATION_FAILED"].includes(code)) return "登入已過期，請重新登入後再讀取。";
         if (["ADMIN_ACCESS_DENIED", "HTTP_403"].includes(code)) return "這個帳號沒有讀取權限，請用平常管理訂單的 LINE 帳號登入。";
         if (code === "SHIPPING_READ_SERVICE_NOT_READY") return "出貨清單服務需要檢查，請找協助設定系統的人處理後，再按「重新載入」。";
+        if (code === "MANIFEST_CHANGED") return "訂單與出貨清單不一致，請重新整理後再列印。";
         if (code === "SHIPPING_READ_BUSY") return "系統正在忙，請稍後按「重新載入」。訂單與單號不會改變。";
         if (["SHIPPING_READ_TIMEOUT", "GAS_TIMEOUT"].includes(code)) return "讀取出貨清單等太久了，請按「重新載入」。訂單與單號不會改變。";
         if (/^SHIPPING_READ_/.test(code)) return "出貨清單暫時讀取失敗，請確認網路後按「重新載入」。訂單與單號不會改變。";
@@ -13939,7 +13996,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const range = getShippingManifestDateRange();
         const key = JSON.stringify([
           (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) || "",
-          shippingManifestDateMode === "pending" ? "pending" : "date",
+          ["pending", "all"].includes(shippingManifestDateMode) ? shippingManifestDateMode : "date",
           range.startDate, range.endDate,
         ]);
         if (shippingManifestReadFlight?.key === key &&
@@ -13956,12 +14013,53 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         return promise;
       }
 
+      async function fetchPendingShippingManifest(adminSessionToken) {
+        const response = await fetchWithTimeout(GAS_ORDERS_API_URL, {
+          method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "adminReadShippingManifest", adminSessionToken,
+            startDate: "", endDate: "", mode: "pending", requestId: `pending-${Date.now()}` }),
+        }, ADMIN_EZCAT_READ_TIMEOUT_MS, true);
+        if (!response.ok) throw new Error(`HTTP_${response.status}`);
+        return response.json();
+      }
+
+      // 全部日期只列印未封存清單。原表可能也有歷史單，不能直接拼接或部分列印。
+      async function fetchAllShippingManifest(adminSessionToken, requestSource) {
+        const workspace = shippingManifestWorkspace();
+        if (!workspace) throw new Error("MANIFEST_CHANGED");
+        const dates = [...workspace.values()].filter(Boolean).sort();
+        const [scheduled, pending] = await Promise.all([
+          dates.length ? fetchAdminEzcatCandidates(dates[0], dates.at(-1), adminSessionToken, requestSource)
+            : { candidates: [] },
+          fetchPendingShippingManifest(adminSessionToken),
+        ]);
+        if (!pending?.ok || pending.action !== "adminReadShippingManifest" || !Array.isArray(pending.orders))
+          throw new Error(pending?.errorCode || pending?.error || "SHIPPING_MANIFEST_READ_FAILED");
+        const orders = scheduled.candidates.map(mapShippingManifestRemoteOrder).concat(pending.orders)
+          .filter(order => workspace.has(String(order.orderNo || "").trim()));
+        if (!shippingManifestMatchesWorkspace(orders)) throw new Error("MANIFEST_CHANGED");
+        orders.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+        return { ok: true, action: pending.action, orders };
+      }
+
+      function shippingManifestMatchesWorkspace(orders) {
+        const remaining = shippingManifestWorkspace();
+        if (!remaining || orders.length !== remaining.size) return false;
+        for (const order of orders) {
+          const id = String(order.orderNo || "").trim();
+          if (remaining.get(id) !== shippingManifestExpectedDate(order) ||
+              String(order.orderStatus || "").trim() === "已取消") return false;
+          remaining.delete(id);
+        }
+        return !remaining.size;
+      }
+
       async function readAndApplyShippingManifestOrders(requestSource) {
         const requestId = ++shippingManifestLoadRequestId;
         const { startDate, endDate } = getShippingManifestDateRange();
-        const isPendingDateMode = shippingManifestDateMode === "pending";
+        const isUndatedQuery = ["pending", "all"].includes(shippingManifestDateMode);
         if (
-          (!isPendingDateMode &&
+          (!isUndatedQuery &&
             (!startDate ||
               !endDate ||
               startDate > endDate ||
@@ -13986,28 +14084,17 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           renderShippingManifest();
           return false;
         }
-        const rangeKey = isPendingDateMode
-          ? "pending"
-          : `${startDate}|${endDate}`;
+        const rangeKey = isUndatedQuery ? shippingManifestDateMode : `${startDate}|${endDate}`;
         shippingManifestRemoteLoading = true;
         shippingManifestRemoteError = "";
         renderShippingManifest();
         try {
-          const manifestAction = isPendingDateMode
-            ? "adminReadShippingManifest"
-            : "adminReadEzcatExportCandidates";
-          let payload;
-          if (!isPendingDateMode) {
-            payload = await fetchAdminEzcatCandidates(startDate, endDate, adminSessionToken, requestSource);
-          } else {
-            const response = await fetchWithTimeout(GAS_ORDERS_API_URL, {
-              method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-              body: JSON.stringify({ action: manifestAction, adminSessionToken, startDate, endDate,
-                mode: "pending", requestId: `pending-${Date.now()}` }),
-            }, ADMIN_EZCAT_READ_TIMEOUT_MS, true);
-            if (!response.ok) throw new Error(`HTTP_${response.status}`);
-            payload = await response.json();
-          }
+          const manifestAction = isUndatedQuery ? "adminReadShippingManifest" : "adminReadEzcatExportCandidates";
+          const payload = rangeKey === "all"
+            ? await fetchAllShippingManifest(adminSessionToken, requestSource)
+            : rangeKey === "pending"
+              ? await fetchPendingShippingManifest(adminSessionToken)
+              : await fetchAdminEzcatCandidates(startDate, endDate, adminSessionToken, requestSource);
           if (
             requestId !== shippingManifestLoadRequestId ||
             (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY) !== adminSessionToken
@@ -14018,7 +14105,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             !payload ||
             payload.ok !== true ||
             payload.action !== manifestAction ||
-            (isPendingDateMode
+            (isUndatedQuery
               ? !Array.isArray(payload.orders)
               : !Array.isArray(payload.candidates))
           ) {
@@ -14027,13 +14114,13 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             );
           }
           shippingManifestRemoteRangeKey = rangeKey;
-          shippingManifestRemoteCandidates = isPendingDateMode
+          shippingManifestRemoteCandidates = isUndatedQuery
             ? []
             : payload.candidates.slice();
           shippingManifestRemoteBatches = Array.isArray(payload.recentBatches)
             ? payload.recentBatches.slice()
             : [];
-          shippingManifestRemoteOrders = isPendingDateMode
+          shippingManifestRemoteOrders = isUndatedQuery
             ? payload.orders.map((order) => order)
             : payload.candidates.map(mapShippingManifestRemoteOrder);
           shippingManifestRemoteLoading = false;
@@ -14647,16 +14734,23 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
         const { startDate, endDate } = getShippingManifestDateRange();
         const isPendingDateMode = shippingManifestDateMode === "pending";
+        const isAllDates = shippingManifestDateMode === "all";
+        syncShippingManifestDateSelect();
+        if (isAllDates && shippingManifestRemoteRangeKey === "all" &&
+            !shippingManifestMatchesWorkspace(shippingManifestRemoteOrders)) {
+          shippingManifestRemoteRangeKey = "";
+          shippingManifestRemoteError = "MANIFEST_CHANGED";
+        }
         const hasValidDateRange =
-          isPendingDateMode ||
+          isPendingDateMode || isAllDates ||
           (!!startDate &&
             !!endDate &&
             adminWorkflowIsValidDate(startDate) &&
             adminWorkflowIsValidDate(endDate) &&
             startDate <= endDate);
         const rangeKey = hasValidDateRange
-          ? isPendingDateMode
-            ? "pending"
+          ? isPendingDateMode || isAllDates
+            ? shippingManifestDateMode
             : `${startDate}|${endDate}`
           : "";
         const remoteDataReady =
@@ -14671,15 +14765,16 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const baseOrders = hasValidDateRange
           ? getShippingManifestBaseOrdersForRange(startDate, endDate)
           : [];
-        syncShippingManifestSenderFilterControls(baseOrders);
+        // 切換日期時的空白等待畫面不能清除寄件人條件。
+        if (remoteDataReady) syncShippingManifestSenderFilterControls(baseOrders);
         const orders = applyShippingManifestOrdering(
           applyShippingManifestSenderFilter(baseOrders),
         );
-        syncShippingManifestOrderingControls(orders);
+        if (remoteDataReady) syncShippingManifestOrderingControls(orders);
         const stats = buildShippingManifestStats(orders);
         const productSummaryText = buildShippingManifestProductSummary(stats);
         renderCatalogPreparation(productSummary,orders,isPendingDateMode,remoteDataReady && !shippingManifestRemoteLoading && !remoteDataFailed);
-        const dateLabel = isPendingDateMode
+        const dateLabel = isAllDates ? "全部日期" : isPendingDateMode
           ? "待排出貨日期"
           : hasValidDateRange
           ? startDate === endDate
@@ -14737,7 +14832,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           empty.innerText =
             isRangeMode && startDate && endDate && startDate > endDate
               ? "開始日期不可晚於結束日期，請重新選擇。"
-              : "請用自訂日曆選取單日或日期區間。";
+              : "請在「自定區間」選取單日或日期區間。";
           tbody.innerHTML = "";
           if (printButton) printButton.disabled = true;
           return;
@@ -14777,8 +14872,8 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             return `
               <tr class="shipping-manifest-data-row">
                 <td class="cell-center">${escapeHtml(getShippingManifestSequenceLabel(order, index))}${
-                  isRangeMode
-                    ? `<span class="shipping-manifest-row-date">${escapeHtml(formatShippingManifestRowDate(order?.expectedShippingDate || ""))}</span>`
+                  isRangeMode || isAllDates
+                    ? `<span class="shipping-manifest-row-date">${escapeHtml(isAllDates && !shippingManifestExpectedDate(order) ? "待排" : formatShippingManifestRowDate(order?.expectedShippingDate || ""))}</span>`
                     : ""
                 }</td>
                 <td class="cell-recipient">${escapeHtml(order?.recipientName || "—")}</td>
@@ -14808,12 +14903,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
       function printShippingManifest() {
         const { startDate, endDate } = getShippingManifestDateRange();
-        const isPendingDateMode = shippingManifestDateMode === "pending";
-        const rangeKey = isPendingDateMode
-          ? "pending"
-          : `${startDate}|${endDate}`;
+        const isUndatedQuery = ["pending", "all"].includes(shippingManifestDateMode);
+        const rangeKey = isUndatedQuery ? shippingManifestDateMode : `${startDate}|${endDate}`;
         if (
-          (!isPendingDateMode && (!startDate || !endDate || startDate > endDate)) ||
+          (!isUndatedQuery && (!startDate || !endDate || startDate > endDate)) ||
+          (rangeKey === "all" && !shippingManifestMatchesWorkspace(shippingManifestRemoteOrders)) ||
           shippingManifestRemoteLoading ||
           !!shippingManifestRemoteError ||
           shippingManifestRemoteRangeKey !== rangeKey ||
