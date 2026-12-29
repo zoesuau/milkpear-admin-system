@@ -2204,6 +2204,8 @@
       function seasonFetch(url, options) {
         if (seasonViewEnabled && url === GAS_ORDERS_API_URL && typeof options?.body === "string") {
           const payload = JSON.parse(options.body);
+          if (payload.action==="adminExecuteOrderMutation" && payload.mutation?.action==="adminUpdateOrderWorkflow" &&
+              payload.mutation.sendNotification==="true") payload.expedite=true;
           if (awaitingAdminOrders() && !/^admin(?:Auth|ValidateSession|Read|Check|List)/.test(payload.action))
             throw Error("ADMIN_ORDERS_NOT_READY");
           if (/^admin(ExecuteOrderMutation|UpdateOrder|UpdateActual|CancelOrder|MarkOrder|Batch|ImportTracking|CreateEzcat|CreateGroupOrderChild|SetGroup|CloseGroup|UpdateGroup|RetryLine|Send|Resend|SkipPending|CreateBlackCat|AdjustProductInventory)/.test(payload.action)) {
@@ -2213,6 +2215,7 @@
         return window.fetch(url, options);
       }
       function invalidateSeasonLists() {
+        clearNoticeGroups();
         window.AdminReopen?.forget();
         ++seasonListEpoch;
         adminGroupOrders = []; adminGroupOrdersLoaded = false;
@@ -8342,6 +8345,126 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         return flight.promise;
       }
 
+      // Progress is separate from the shipment acknowledgement. Never repeat a
+      // mutation on a timeout. Each wake can only claim already saved tasks.
+      const activeNoticeGroups = new Map();
+      let noticeTurns=Promise.resolve(), noticeSerial=0;
+      // The page shares a single foreground turn per five notices. Shipping
+      // submissions and UI interactions do not wait for this chain.
+      function noticeTurn(group,quick) {
+        const run=noticeTurns.then(async()=>{
+          if (!groupCurrent(group)) throw Error("NOTICE_CANCELLED");
+          const response=await fetchWithTimeout(GAS_ORDERS_API_URL,{
+            method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},
+            body:JSON.stringify({action:"adminDispatchNotices",adminSessionToken:group.owner,
+              key:group.key,first:quick.first,count:quick.count,collect:!group.date && quick.count<=20})
+          },30000,true);
+          const answer=await response.json();
+          if (!response.ok || answer?.action!=="adminDispatchNotices") throw Error("NOTICE_CHECK");
+          return answer;
+        });
+        noticeTurns=run.catch(()=>{});
+        return run;
+      }
+      let quickLineOwner = "", quickLineTasks = new Set();
+      const noticeToken = () => (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+      function clearNoticeGroups() {
+        activeNoticeGroups.clear();
+        noticeTurns=Promise.resolve();noticeSerial=0;
+        quickLineTasks.clear();
+        document.getElementById("noticeProgress")?.replaceChildren();
+      }
+      function groupCurrent(group) {
+        return activeNoticeGroups.get(group.key) === group && group.epoch === seasonListEpoch &&
+          group.owner === noticeToken();
+      }
+      function showNoticeProgress(group, report, interrupted = false) {
+        if (!groupCurrent(group)) return;
+        const {total, sent, waiting, manual, review} = report;
+        const title = group.date ? "已儲存出貨日期" : "已確認 " + total + " 張寄出";
+        const info = group.label ? [group.label] : [];
+        if (total > manual) info.push("LINE 已受理 " + sent + "／" + (total-manual));
+        if (waiting) info.push(interrupted ? waiting + " 筆待背景核對" : waiting + " 筆處理中");
+        if (manual) info.push(manual + " 筆需人工通知");
+        if (review) info.push(review + " 筆待查核，請查看 LINE 通知");
+        const parts=[title,...info].map(section=>{
+          const part=document.createElement("span");
+          part.textContent=section;
+          if (!section.includes("待查核")) part.style.whiteSpace="nowrap";
+          return part;
+        });
+        group.text.replaceChildren(...parts);
+        group.element.classList.toggle("attention",Boolean((interrupted && waiting) || review || manual));
+        group.report=report;
+        if (sent===total && !group.clearTimer) group.clearTimer=setTimeout(()=>{
+          if (groupCurrent(group)) {group.element.remove();activeNoticeGroups.delete(group.key);}
+        },20000);
+      }
+      function reflectQuickNotices(orders) {
+        for (const group of activeNoticeGroups.values()) {
+          if (!groupCurrent(group)) {group.element.remove();activeNoticeGroups.delete(group.key);continue;}
+          if (group.busy || (!group.report?.waiting && !group.report?.review)) continue;
+          const view=group.nos.map(no=>orders.find(o=>o.orderNo===no));
+          if (!view.every(o=>o && o.lastNotificationType===group.kind &&
+              (group.date ? o.expectedShippingDate===group.date : o.orderStatus==="已寄出"))) continue;
+          const count=s=>view.filter(o=>o.notificationStatus===s).length;
+          const sent=count("sent"), manual=count("manual_required"), waiting=count("pending_send");
+          if (sent < group.report.sent) continue;
+          showNoticeProgress(group,{total:view.length, sent,manual,waiting,review:view.length-sent-manual-waiting},true);
+        }
+      }
+      function beginNoticeGroup(key,quick,nos,owner,date) {
+        if (!key || !quick || !owner || owner!==noticeToken() || quick.count!==nos.length ||
+            !Number.isSafeInteger(quick.first) || quick.first<2 || activeNoticeGroups.has(key)) return;
+        if (quickLineOwner!==owner) {clearNoticeGroups();quickLineOwner=owner;}
+        const host=document.getElementById("noticeProgress");
+        if (!host) return;
+        const element=document.createElement("div"), text=document.createElement("span"), close=document.createElement("button");
+        close.type="button";close.textContent="關閉";
+        const group={key,owner,nos,date,kind:date?"schedule_notice":"shipment_notice",element,text,
+          label:date?"":"第 "+(++noticeSerial)+" 批 · "+new Date().toLocaleTimeString("zh-TW",{hour12:false,hour:"2-digit",minute:"2-digit",second:"2-digit",timeZone:"Asia/Taipei"}),
+          busy:true,epoch:seasonListEpoch};
+        activeNoticeGroups.set(key,group);
+        element.append(text,close);host.prepend(element);
+        close.onclick=()=>{element.hidden=true;if(!group.busy) {element.remove();activeNoticeGroups.delete(key);}};
+        const manual=quick.manual || 0;
+        showNoticeProgress(group,{total:nos.length,sent:0,manual,waiting:nos.length-manual,review:0});
+        void dispatchNoticeGroup(group,quick);
+      }
+      async function dispatchNoticeGroup(group,quick) {
+        let interrupted=false, busyRetries=0;
+        try {
+          for (let round=0;round<Math.ceil(quick.count/5)+1 && group.report.waiting;) {
+            if (!groupCurrent(group)) return;
+            const answer=await noticeTurn(group,quick), r=answer?.report;
+            if (!groupCurrent(group)) return;
+            if (!answer.ok && answer.error==="NOTICE_BUSY" && busyRetries<2) {
+              await new Promise(resolve=>setTimeout(resolve,[700,1800][busyRetries++]));
+              continue;
+            }
+            round++;
+            if (!answer.ok || !r ||
+                ![r.sent,r.waiting,r.manual,r.review,r.ready].every(v=>Number.isInteger(v)&&v>=0) ||
+                r.total!==quick.count || r.sent+r.waiting+r.manual+r.review!==quick.count ||
+                r.ready>r.waiting || r.sent<group.report.sent) throw Error("NOTICE_CHECK");
+            showNoticeProgress(group,r);
+            if (!r.ready) break;
+          }
+        } catch {interrupted=true;}
+        finally {
+          if (groupCurrent(group)) {
+            group.busy=false;
+            if (group.report.waiting) showNoticeProgress(group,group.report,true);
+            if (group.report.review || interrupted || group.report.waiting) {
+              noticeNextCheck=0;
+              scheduleLineNoticeCheck();
+            }
+            if (group.element.hidden) {group.element.remove();activeNoticeGroups.delete(group.key);}
+            requestAdminWake(true);
+          }
+        }
+      }
+
       let noticeChecking = false;
       let noticeNextCheck = 0;
       let noticeTimer;
@@ -8353,6 +8476,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const token = (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
         if (token !== noticeOwner) {
           noticeOwner = token;
+          if (quickLineOwner !== token) {clearNoticeGroups();quickLineOwner=token;}
           noticePage = noticeFailures = noticeNextCheck = 0;
           noticePending = false;
           const old = document.getElementById("line-notice-status");
@@ -8418,6 +8542,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           if (!response.ok || !result?.ok || !Array.isArray(result.notices) ||
               !Number.isSafeInteger(result.total) || result.total < 0) throw Error("NOTICE_READ");
           noticeFailures = 0;
+          quickLineTasks=new Set(result.notices.filter(n=>n.expedited).map(n=>n.kind+"|"+n.orderNo));
           const moving = result.notices.some(n => ["queued","retry","sending","accepted"].includes(n.state));
           noticeNextCheck = Date.now() + (moving || noticePending ? NOTICE_BUSY : NOTICE_NORMAL);
           publish = true;
@@ -8467,6 +8592,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
       function renderAdminOrders(adminOrders) {
         scheduleLineNoticeCheck(adminOrders);
+        if (Array.isArray(adminOrders)) reflectQuickNotices(adminOrders);
         const cardsContainer = document.getElementById("cards-container");
 
         if (!cardsContainer || !Array.isArray(adminOrders)) {
@@ -9286,6 +9412,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           shippingDateNoticeMode === "reschedule"
             ? "出貨日期異動"
             : "出貨日期已確認";
+        const quickTask = canLineNotify && !shouldSendRescheduledShippingDateNotice &&
+          (quickLineTasks.has(lastNotificationType+"|"+orderNo) ||
+          [...activeNoticeGroups.values()].some(g=>groupCurrent(g) && g.kind===lastNotificationType && g.nos.includes(orderNo) &&
+            (!g.date || (g.date===expectedShippingDate && orderStatus==="已安排出貨"))));
         const shouldShowOrderChangeAlert =
           shouldShowOrderChangeAlertForCard({
             isAdminCreatedOrder,
@@ -9686,7 +9816,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                 ? `
                   <div class="order-change-alert" style="display:block">
                     <div class="order-change-title">${
-                      shouldShowAdminCreatedChangeAlert
+                      quickTask && (shouldShowShipmentNoticeActionButton || shouldShowShippingDateNoticeActionButton)
+                        ? (notificationStatus==="pending_send"?"LINE 通知已登記，處理中":"請在 LINE 通知清單核對結果")
+                        : shouldShowShipmentNoticeActionButton && notificationStatus==="manual_required"
+                        ? "寄出已確認，請人工通知客戶"
+                        : shouldShowAdminCreatedChangeAlert
                         ? "⚠️ 以下資訊已異動"
                         : shouldShowShipmentNoticeActionButton
                         ? "⚠️ 寄出通知尚未完成"
@@ -9709,7 +9843,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                         .join("")}
                     </div>
                     ${
-                      shouldShowShippingDateNoticeActionButton
+                      shouldShowShippingDateNoticeActionButton && !quickTask
                         ? `
                           <div class="admin-shipping-date-notice-preview">將發送：${escapeHtml(shippingDateNoticePreviewLabel)}</div>
                           <button type="button" class="admin-shipping-date-notice-action">${shippingDateNoticeMode === "reschedule" ? "發送異動通知" : "發送出貨日期通知"}</button>
@@ -9722,7 +9856,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                         : ""
                     }
                     ${
-                      shouldShowShipmentNoticeActionButton
+                      shouldShowShipmentNoticeActionButton && !quickTask
                         ? canLineNotify
                           ? `<button type="button" class="btn-resend-notice">重新發送寄出通知</button>`
                           : ""
@@ -12532,6 +12666,9 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           window.AdminDiagnostics?.markFlow?.(diagnosticFlow, "save_confirmed", { requestId: diagnosticRequestId });
           diagnosticCode = "SAVE_UI_UPDATE_FAILED";
 
+          if (sendNotification && payload.quick) {
+            beginNoticeGroup(payload.requestKey,payload.quick,[orderNo],adminSessionToken,values.expectedShippingDate);
+          }
           if (payload.order) {
             adminWorkflowSetFeedback(editor, "已儲存，正在背景同步…");
             if (!applySingleOrderResponse(payload.order, restoreState, { preserveUntilSnapshot: true })) {
@@ -19165,15 +19302,18 @@ ${adminNote}
         const sent = orders.filter(o => o.lastNotificationType === "shipment_notice" && o.notificationStatus === "sent").length;
         const manual = orders.filter(o => o.lastNotificationType === "shipment_notice" && o.notificationStatus === "manual_required").length;
         const failed = orders.filter(o => o.lastNotificationType === "shipment_notice" && o.notificationStatus === "failed").length;
-        const other = orders.length - sent - manual - failed;
+        const queued=orders.filter(o=>o.noticeQueued && o.notificationStatus==="pending_send").length;
+        const other = orders.length - sent - manual - failed - queued;
         return `已確認 ${orders.length} 張已寄出；${sent} 張通知成功、${manual} 張需人工通知` +
+          (queued ? `、${queued} 張通知已登記，等待背景處理` : "") +
           (failed ? `、${failed} 張通知失敗` : "") +
           (other ? `，${other} 張通知尚待確認。系統不會自動重送通知。` : "。");
       }
 
       function areAdminShipmentNoticesResolved(orders) {
         return orders.every(order => order.lastNotificationType === "shipment_notice" &&
-          ["sent", "manual_required", "failed", "review_required", "skipped"].includes(order.notificationStatus));
+          (["sent", "manual_required", "failed", "review_required", "skipped"].includes(order.notificationStatus) ||
+            (order.notificationStatus==="pending_send" && order.noticeQueued===true)));
       }
 
       async function reconcilePendingAdminShipment() {
@@ -19404,13 +19544,13 @@ ${adminNote}
           sessionStorage.setItem(ADMIN_PENDING_SHIPMENT_KEY, JSON.stringify(pending));
           adminPendingShipmentMemory = pending;
           const { response, payload } = await sendAdminShipmentOnce({
-            action: "adminBatchMarkOrdersShipped", adminSessionToken, orderNos, requestId: pending.requestId, ...(seasonViewEnabled?{submitBefore:pending.submitBefore}:{}),
+            action: "adminBatchMarkOrdersShipped", adminSessionToken, orderNos, deferNotices:true, requestId: pending.requestId, ...(seasonViewEnabled?{submitBefore:pending.submitBefore}:{}),
           });
           batchStage = "WRITE_RESPONSE";
           batchHttpStatus = response.status || null;
           if (payload?.ok === false) {
             const code = payload.errorCode || payload.error || "";
-            const preCommit = ["SEASON_SHIPMENT_EXPIRED","SEASON_ORDER_ARCHIVED","SEASON_REVISION_CONFLICT","ADMIN_SESSION_REQUIRED", "ADMIN_BATCH_SHIPPED_BUSY", "BATCH_ORDER_NOT_ELIGIBLE", "INVALID_ADMIN_BATCH_REQUEST", "INVALID_ADMIN_BATCH_SIZE", "INVALID_ADMIN_BATCH_ORDER_NO"].includes(code);
+            const preCommit = ["NOTICE_IN_FLIGHT","ADMIN_NOTIFICATION_WORKER_NOT_READY","SEASON_SHIPMENT_EXPIRED","SEASON_ORDER_ARCHIVED","SEASON_REVISION_CONFLICT","ADMIN_SESSION_REQUIRED", "ADMIN_BATCH_SHIPPED_BUSY", "BATCH_ORDER_NOT_ELIGIBLE", "INVALID_ADMIN_BATCH_REQUEST", "INVALID_ADMIN_BATCH_SIZE", "INVALID_ADMIN_BATCH_ORDER_NO"].includes(code);
             if (preCommit || (code === "BATCH_SHIPPED_WRITE_VERIFY_FAILED" && payload.restoreConfirmed === true)) {
               recordAdminShipmentDiagnostic(pending, batchStage, code,
                 {elapsedMs: Date.now() - batchStartedAt, httpStatus: batchHttpStatus, responseFormat: "json"});
@@ -19420,7 +19560,9 @@ ${adminNote}
                 setAdminAuthRetryButtonMode(false);
                 showAdminAuthOverlay("登入已過期，本次尚未寄出，請重新登入。", true);
               }
-              setBatchFeedback(code === "ADMIN_SESSION_REQUIRED" ? "登入已過期，本次未執行寄出。" : "本次寄出未完成，請確認訂單資格後再操作。", true);
+              setBatchFeedback(code==="NOTICE_IN_FLIGHT" ? "日期通知傳送中，這批尚未寄出。請稍後再操作。" :
+                code==="ADMIN_NOTIFICATION_WORKER_NOT_READY" ? "通知排程尚未就緒，這批尚未寄出。" :
+                code === "ADMIN_SESSION_REQUIRED" ? "登入已過期，本次未執行寄出。" : "本次寄出未完成，請確認訂單資格後再操作。", true);
               return;
             }
           }
@@ -19460,6 +19602,27 @@ ${adminNote}
             return;
           }
           recordAdminShipmentDiagnostic(pending, batchStage, "OK", {elapsedMs: Date.now() - batchStartedAt, httpStatus: batchHttpStatus, responseFormat: "json"});
+          if (payload.quick && payload.quick.count===orderNos.length && Number.isSafeInteger(payload.quick.first) &&
+              payload.quick.first>=2 && updatedOrders.every(o=>o.actualShippingDate) &&
+              adminSessionToken===noticeToken() && loadPendingAdminShipment()?.requestId===pending.requestId) {
+            // Locked commit and durable intents confirmed. Do not block the next
+            // shipment on provider delivery, or submit a mutation on refresh.
+            clearPendingAdminShipment();
+            selectedOrderNos.clear();
+            unconfirmedNotificationOrderNos.clear();
+            beginNoticeGroup(pending.requestId,payload.quick,orderNos,adminSessionToken);
+            recordAdminShipmentDiagnostic(pending,"RECONCILE","OK",{elapsedMs:Date.now()-batchStartedAt});
+            if (seasonViewEnabled) {
+              const replacements=new Map(updatedOrders.map(o=>[o.orderNo,o]));
+              adminOrderMutationRevision++;
+              const merged=latestAdminOrders.map(o=>replacements.get(o.orderNo)||o);
+              Object.defineProperty(merged,"adminReadMeta",{value:adminOrderReadMeta});
+              if (!renderAdminOrders(merged)) setBatchFeedback("已寄出，請同步最新訂單。",true);
+              updateStatsCounters();
+              adminOrderPageNeedsRefresh=true;
+            } else await refreshAdminOrdersAfterBatch(updatedOrders);
+            return;
+          }
           batchStage = "RENDER";
           if (!(await refreshAdminOrdersAfterBatch(updatedOrders))) {
             recordAdminShipmentDiagnostic(pending, batchStage, "SHIPMENT_RENDER_FAILED", {elapsedMs: Date.now() - batchStartedAt});

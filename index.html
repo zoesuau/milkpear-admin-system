@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-release-version="20261228-admin-sync-v1">
+<html lang="zh-Hant" data-release-version="20261229-notice-fair-v4">
   <head>
     <meta charset="UTF-8" />
     <meta name="admin-release" content="20261106-auth-502-recovery-v1" />
@@ -140,7 +140,7 @@
       </div>
     </div>
 
-    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=admin-sync-20261228-v1" />
+    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=notice-fair-20261229-v4" />
     <div class="admin-tab-bar">
       <button
         type="button"
@@ -189,6 +189,18 @@
         #line-notice-status details div + div {border-top:1px solid #ebdabc}
         #line-notice-status .line-notice-action {margin:4px 6px;padding:8px 14px;min-height:44px;background:#fff;color:#70420c;border:1px solid #bc995e;border-radius:9px;font:inherit;cursor:pointer}
       </style>
+      <style>
+        #noticeProgress>div:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px auto;padding:8px 14px;max-width:1140px;border-radius:12px;background:#e1f2e8;color:#214f36;font-weight:600;line-height:1.7}
+        #noticeProgress>div.attention{background:#fff3dc;color:#764315}
+        #noticeProgress>div>span{display:flex;flex:1;min-width:0;align-items:baseline;flex-wrap:wrap;gap:2px 14px}
+        #noticeProgress>div>span>span{max-width:100%;overflow-wrap:anywhere}
+        #noticeProgress button{flex:none;padding:0 10px;background:transparent;color:inherit;font:inherit;border:1px solid currentColor;border-radius:9px;min-height:44px;min-width:60px;cursor:pointer}
+        @media(max-width:560px){
+          #noticeProgress>div>span{font-size:14px;column-gap:10px}
+          #noticeProgress>div>span>span:first-child{flex-basis:100%;font-size:16px}
+        }
+      </style>
+      <div id="noticeProgress" role="status" aria-live="polite"></div>
       <aside id="line-notice-status" aria-live="polite" hidden></aside>
       <div
         class="gas-test-panel hidden"
@@ -1955,7 +1967,7 @@
     <link rel="stylesheet" href="./order-edit-review.css?v=20261225">
     <link rel="stylesheet" href="./variant-editor-20261211.css?v=rows-20261226">
     <script src="./variant-editor-20261211.js?v=freight-20261226"></script>
-    <script src="./admin-app.variants-20261211.js?v=admin-sync-20261228-v1"></script>
+    <script src="./admin-app.variants-20261211.js?v=notice-fair-20261229-v4"></script>
     <script defer src="./admin-date-menu.js?v=farm-select-20261226"></script>
     <script src="./blackcat-pdf-layout.js?v=20261102-short-label-phone-left-v1"></script>
     <script src="./blackcat-shipping.js?v=dialogs-20261226"></script>
