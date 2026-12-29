@@ -306,6 +306,26 @@ body:has(.catalog-modal.open,#ezcatExportModal.open,#blackcatModal.open) {overfl
   .catalog-modal.open {padding-block:0}
 }
 
+/* The batch form is shorter than a phone screen until its calendar opens. */
+@media (max-width:600px), (max-width:980px) and (orientation:landscape) and (pointer:coarse) {
+  html:has(#shippingBatchModal.open) {overflow:hidden;overscroll-behavior:none}
+  #shippingBatchModal.open {
+    background:#edf3ef;overscroll-behavior:none;
+    padding:max(8px,env(safe-area-inset-top),var(--batch-top,0px)) max(8px,env(safe-area-inset-right))
+            max(8px,env(safe-area-inset-bottom),var(--batch-bottom,0px)) max(8px,env(safe-area-inset-left))
+  }
+  #shippingBatchModal .modal-container {
+    height:auto;max-height:100%;border-radius:16px;box-shadow:0 6px 24px #163d2714
+  }
+  #shippingBatchModal .modal-body {flex:0 1 auto}
+  #shippingBatchModal .shipping-batch-form-grid,
+  #shippingBatchModal .product-field {grid-template-columns:minmax(0,1fr)}
+  #shippingBatchModal .product-field :is(input[type=date],input[type=datetime-local]) {
+    min-inline-size:0;max-inline-size:100%;text-align:start
+  }
+  #shippingBatchModal .modal-header,#shippingBatchModal .modal-footer {padding-block:9px}
+}
+
 #productOperationsModal .modal-header h3 {max-height:16dvh;overflow:auto}
 #productOperationsModal #productOperationsModalNote:empty {display:none}
 #productOperationsModal #productStatisticsRetry {margin:10px 0}

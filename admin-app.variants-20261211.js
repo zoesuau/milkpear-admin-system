@@ -2842,11 +2842,34 @@
         }
       }
 
+      // A phone keyboard can move the visible area without resizing the layout.
+      function fitBatchViewport(modal) {
+        const viewport = window.visualViewport;
+        if (!viewport) return;
+        const fit = () => {
+          const top = Math.max(0, viewport.offsetTop);
+          const bottom = Math.max(0, window.innerHeight - top - viewport.height);
+          // Keep browser zoom free to pan the full form.
+          modal.style.setProperty("--batch-top", viewport.scale === 1 ? top + "px" : "0px");
+          modal.style.setProperty("--batch-bottom", viewport.scale === 1 ? bottom + "px" : "0px");
+        };
+        fit();
+        viewport.addEventListener("resize", fit);
+        viewport.addEventListener("scroll", fit);
+        return () => {
+          viewport.removeEventListener("resize", fit);
+          viewport.removeEventListener("scroll", fit);
+          modal.style.removeProperty("--batch-top");
+          modal.style.removeProperty("--batch-bottom");
+        };
+      }
+
       // Keep the long editor body independent from its heading and actions.
       function showCatalogModal(modal) {
         if (!modal) return;
         const trigger = document.activeElement;
         modal.classList.add("open");
+        const releaseViewport = modal.id === "shippingBatchModal" ? fitBatchViewport(modal) : null;
         modal.querySelector(".modal-body").scrollTop = 0;
         modal.querySelector(".modal-close-btn").focus({preventScroll:true});
         const onKey = event => {
@@ -2864,6 +2887,7 @@
           if (modal.classList.contains("open")) return;
           observer.disconnect();
           modal.removeEventListener("keydown",onKey);
+          releaseViewport?.();
           if (trigger?.isConnected && !document.querySelector("dialog[open],.modal-overlay.open")) trigger.focus({preventScroll:true});
         });
         observer.observe(modal,{attributes:true,attributeFilter:["class"]});
