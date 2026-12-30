@@ -315,11 +315,98 @@
         if (overlay) overlay.classList.add("hidden");
       }
 
+      // A check never executes a mutation. The pending editor retains its original
+      // controls and intent. Session storage contains no order fields or token.
+      function workflowRecoveryMessage(code) {
+        if(code==="ADMIN_WORKFLOW_NOT_ACCEPTED" && adminMutationClient?.workflowStatus?.()?.legacy)
+          return "舊版操作目前查無受理紀錄。只能用同一筆內容和編號再次核對後重試。";
+        return ({
+          ADMIN_WORKFLOW_AWAITING:"還在等系統受理。請稍後查證，先不要重送。",
+          ADMIN_WORKFLOW_PENDING:"系統已受理，結果尚未確認。請稍後查證，請勿重送。",
+          ADMIN_WORKFLOW_CHECK_FAILED:"暫時查不到儲存結果。請恢復連線後再查證，請勿重送。",
+          ADMIN_WORKFLOW_NOT_ACCEPTED:"系統尚未受理。可用原本的內容和通知選項重試。",
+          ADMIN_WORKFLOW_RESULT_MISMATCH:"回覆與原操作不符，已停止重送。請聯絡管理員核對。",
+          ADMIN_WORKFLOW_ENTRY_CHANGED:"待查的操作已變更，請先同步最新訂單。",
+          ADMIN_WORKFLOW_OTHER_DRAFT:"上一筆儲存仍待查證，這次修改尚未送出。請先查證上一筆。",
+          ADMIN_MUTATION_FORBIDDEN:"請以原操作帳號登入並查證，不要重新送出。",
+          ADMIN_SESSION_REQUIRED:"登入已過期，請重新登入後查證原操作。",
+        })[code] || "";
+      }
+      function syncWorkflowRecovery(editor) {
+        const intent=editor.dataset.recovery;
+        if(!intent)return;
+        const card=editor.closest(".card");
+        const busy=editor.dataset.saving==="true" || adminNoteIsOpen(card) ||
+          !!card?.querySelector('[data-mark-shipped="true"][data-saving="true"]');
+        for(const control of editor.querySelectorAll(".admin-workflow-date,.admin-workflow-delivery-time-slot,.admin-workflow-payment"))
+          control.disabled=true;
+        const cancel=editor.closest('.admin-list-inline-editor')?.querySelector('.admin-list-inline-cancel');
+        if(cancel)cancel.disabled=true;
+        for(const button of editor.querySelectorAll(".admin-workflow-save")){
+          const selected=button.dataset.sendNotification===editor.dataset.recoveryNotice;
+          button.disabled=busy || !selected || intent==='refresh';
+          if(!selected)continue;
+          button.textContent=intent==='refresh'?'請同步訂單':busy?'處理中…':intent==='check'?'查證儲存結果':
+            editor.dataset.recoveryNotice==='true'?'重試儲存並通知':'重試儲存';
+        }
+      }
+      function workflowBannerActions(banner,state) {
+        if(['saving','checking','resolved'].includes(state))return;
+        let status;
+        try{status=adminMutationClient?.workflowStatus()}catch{return}
+        if(!status)return;
+        const button=document.createElement('button');
+        button.type='button';button.className='btn-outline';
+        button.textContent='查證上次儲存';
+        button.style.cssText='display:block;margin-top:8px;min-height:44px';
+        const check=async discard=>{
+          if(awaitingAdminOrders())return;
+          const token=(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+          if(!token){showAdminAuthOverlay("登入已過期，請重新登入 LINE",true);return}
+          if(discard && !window.confirm('放棄這筆未受理的儲存？草稿會保留在目前畫面，不會送出通知。'))return;
+          try{
+            const response=await getAdminMutationClient().checkWorkflow(token,discard);
+            const result=response && await response.json();
+            for(const editor of document.querySelectorAll('.admin-workflow-editor:is([data-recovery="retry"],[data-recovery="check"])')){
+              if(!response){
+                delete editor.dataset.recovery;delete editor.dataset.recoveryNotice;
+                const cancel=editor.closest('.admin-list-inline-editor')?.querySelector('.admin-list-inline-cancel');
+                if(cancel)cancel.disabled=false;
+                adminWorkflowSetSaving(editor,false);
+                adminWorkflowRefreshDirtyState(editor);
+              }else{
+                editor.dataset.recovery='refresh';syncWorkflowRecovery(editor);
+                adminWorkflowSetFeedback(editor,'已取得上次結果，請同步最新訂單。');
+              }
+            }
+            banner.hidden=false;
+            banner.textContent=!response?'已放棄重試，沒有送出修改。':
+              result.ok?'已確認上次儲存成功。請同步最新訂單，通知結果請看訂單狀態。':'上次儲存未成功，請同步最新訂單後檢查。';
+          }catch(error){
+            if(error.message==='ADMIN_SESSION_REQUIRED'){
+              (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+              showAdminAuthOverlay("登入已過期，請重新登入 LINE",true);
+            }
+            const editor=document.querySelector('.admin-workflow-editor:is([data-recovery="retry"],[data-recovery="check"])');
+            if(editor){
+              editor.dataset.recovery=error.message==='ADMIN_WORKFLOW_NOT_ACCEPTED'?'retry':'check';
+              syncWorkflowRecovery(editor);
+              adminWorkflowSetFeedback(editor,adminMutationErrorMessage(error.message),true);
+            }
+          }
+        };
+        button.addEventListener('click',()=>check(false));banner.append(button);
+        if(status.discard){
+          const discard=button.cloneNode(false);discard.textContent='放棄重試';
+          discard.addEventListener('click',()=>check(true));banner.append(discard);
+        }
+      }
       let adminMutationClient = null;
       function getAdminMutationClient() {
         if (typeof window.createAdminMutationClient !== "function") throw new Error("ADMIN_MUTATION_CLIENT_UNAVAILABLE");
         if (!adminMutationClient) adminMutationClient = window.createAdminMutationClient({
           url: GAS_ORDERS_API_URL, fetch: seasonFetch, storage: sessionStorage,
+          workflowClock: () => Date.now()+seasonClockOffset,
           storageKey: `${ADMIN_STORAGE_NAMESPACE}:pending-order-mutation-v1`,
           diagnostics: window.AdminDiagnostics,
           onState: (state) => {
@@ -337,13 +424,31 @@
               unknown: "儲存結果尚未確認，已保留操作紀錄。再次按原操作會先查證結果，不會直接重做。",
               resolved: "已取得上次操作結果。",
             };
-            banner.textContent = messages[state] || "";
+            banner.textContent = messages[state] || workflowRecoveryMessage(state) || adminMutationErrorMessage(state);
+            workflowBannerActions(banner,state);
+            if(state==="checking"){
+              const editor=document.querySelector('.admin-workflow-editor[data-saving="true"]');
+              if(editor)adminWorkflowSetFeedback(editor,"正在查證原操作，請勿重複送出。");
+            }
             banner.hidden = state === "resolved";
           },
         });
         return adminMutationClient;
       }
+      window.addEventListener("DOMContentLoaded",()=>{
+        try{
+          const status=getAdminMutationClient().workflowStatus();
+          if(!status)return;
+          const banner=document.createElement("div");
+          banner.id="adminMutationResultStatus";banner.setAttribute("role","status");
+          banner.style.cssText="padding:12px;margin:12px;border:1px solid #dbe4df;border-radius:12px;background:white";
+          banner.textContent="上次儲存的結果尚未確認。請先查證，避免重複操作。";
+          (document.querySelector("main")||document.body).prepend(banner);
+          workflowBannerActions(banner,"unknown");
+        }catch{}
+      },{once:true});
       function adminMutationErrorMessage(code) {
+        if (workflowRecoveryMessage(code)) return workflowRecoveryMessage(code);
         return ({
           GROUP_ORDERS_DISABLED: "團單功能已停用，無法修改團單商品或數量。請先恢復團單功能。",
           GROUP_LINK_INTEGRITY_REQUIRED: "無法確認母單與子單的關聯，本次操作已暫停。請先核對團單資料。",
@@ -363,7 +468,10 @@
         })[code] || "";
       }
       async function fetchAdminMutationResponse(url, options) {
-        return getAdminMutationClient().fetch(url, options);
+        const client=getAdminMutationClient();
+        if(typeof client.workflowStatus!=="function" && typeof options?.body==="string" &&
+           JSON.parse(options.body)?.action==="adminUpdateOrderWorkflow")throw Error("ADMIN_MUTATION_CLIENT_UNAVAILABLE");
+        return client.fetch(url, options);
       }
 
       async function fetchWithTimeout(url, options = {}, timeoutMs = 15000, fullBody = false) {
@@ -8024,7 +8132,10 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             return false;
           }
           const liveVersion = adminOrders.adminReadMeta?.snapshotLiveVersion;
-          if (!adminInitialOrdersReady || adminOrderReadMeta.serverFiltered || !liveVersion || liveVersion !== adminOrderReadMeta.snapshotLiveVersion) {
+          // A committed edit does not advance the season revision. Refresh the
+          // locked editor even when the workspace reports the same revision.
+          const refreshSavedWorkflow = document.querySelector('.admin-workflow-editor[data-recovery="refresh"]');
+          if (refreshSavedWorkflow || !adminInitialOrdersReady || adminOrderReadMeta.serverFiltered || !liveVersion || liveVersion !== adminOrderReadMeta.snapshotLiveVersion) {
             if (!renderAdminOrders(adminOrders)) {
               setAdminRefreshState(false, "重新整理失敗，原本畫面已保留；請稍後再試。");
               return false;
@@ -11415,6 +11526,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
               workflowSaving ||
               shippedSaving ||
               !adminWorkflowIsDirty(workflowEditor);
+            syncWorkflowRecovery(workflowEditor);
           }
         }
 
@@ -11862,6 +11974,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
       function adminWorkflowRefreshDirtyState(editor) {
         if (!editor || editor.dataset.saving === "true") return;
+        if(editor.dataset.recovery){syncWorkflowRecovery(editor);return;}
 
         const isDirty = adminWorkflowIsDirty(editor);
         editor.querySelectorAll(".admin-workflow-save").forEach((button) => {
@@ -12578,6 +12691,8 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         }
 
         const orderNo = String(card.getAttribute("data-order-no") || "").trim();
+        const intent=editor.dataset.recovery||'save';
+        if(intent==='refresh' || (intent!=='save' && editor.dataset.recoveryNotice!==String(sendNotification)))return;
         const restoreState = captureAdminOrderCardRestoreState(card);
         const values = adminWorkflowGetValues(editor);
         const validationMessage = adminWorkflowValidate(orderNo, values);
@@ -12600,7 +12715,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const dateChangedToNonBlank =
           values.expectedShippingDate !== baselineDate &&
           values.expectedShippingDate !== "";
-        if (dateChangedToNonBlank) {
+        if (intent!=='check' && dateChangedToNonBlank) {
           const confirmed = window.confirm(
             `以下重要資料將被修改：\n\n- 確定出貨日期：${adminWorkflowFormatDateForConfirm(baselineDate)} → ${adminWorkflowFormatDateForConfirm(values.expectedShippingDate)}\n\n${sendNotification ? "儲存後會發送 LINE 通知給客人。" : "本次只儲存，不會發送通知。"}\n\n確認繼續？`,
           );
@@ -12625,7 +12740,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const diagnosticFlow = window.AdminDiagnostics?.beginFlow?.("save");
         let diagnosticRequestId = "", diagnosticCode = "UNCONFIRMED", uiUpdated = false;
         adminWorkflowSetSaving(editor, true);
-        adminWorkflowSetFeedback(editor, "儲存中…");
+        adminWorkflowSetFeedback(editor,intent==='check'?"正在查證儲存結果…":intent==='retry'?"正在核對原操作，再決定是否重試…":"儲存中…");
 
         try {
           const response = await fetchAdminMutationResponse(GAS_ORDERS_API_URL, {
@@ -12644,7 +12759,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
               sendNotification: sendNotification ? "true" : "false",
             }),
             diagnosticFlow,
+            workflowIntent:intent,
           });
+          delete editor.dataset.recovery;delete editor.dataset.recoveryNotice;
+          const cancel=editor.closest('.admin-list-inline-editor')?.querySelector('.admin-list-inline-cancel');
+          if(cancel)cancel.disabled=false;
           diagnosticRequestId = response.diagnosticRequestId || "";
           const payload = await response.json();
           if (payload?.errorCode === "ORDER_EDIT_CONFLICT") {
@@ -12694,6 +12813,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             beginNoticeGroup(payload.requestKey,payload.quick,[orderNo],adminSessionToken,values.expectedShippingDate);
           }
           if (payload.order) {
+            // The committed receipt can precede the full row. Never merge new payment
+            // details into a card that still has the previous amount or edit version.
+            if (!payload.order.editVersion || !Number.isFinite(payload.order.finalAmount)) {
+              throw new Error("ADMIN_WORKFLOW_LOCAL_UPDATE_FAILED");
+            }
             adminWorkflowSetFeedback(editor, "已儲存，正在背景同步…");
             if (!applySingleOrderResponse(payload.order, restoreState, { preserveUntilSnapshot: true })) {
               throw new Error("ADMIN_WORKFLOW_LOCAL_UPDATE_FAILED");
@@ -12706,14 +12830,31 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           uiUpdated = await adminWorkflowRefreshOrdersAfterSave(editor, restoreState);
         } catch (error) {
           if (diagnosticCode !== "SAVE_UI_UPDATE_FAILED") diagnosticCode = error.message || "UNCONFIRMED";
+          if(error.message==="ADMIN_SESSION_REQUIRED"){
+            (window.AdminSessionStorage || sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+            showAdminAuthOverlay("登入已過期，請重新登入 LINE",true);
+          }
+          if(diagnosticCode==="SAVE_UI_UPDATE_FAILED"){
+            editor.dataset.recovery="refresh";editor.dataset.recoveryNotice=String(sendNotification);
+          } else if(!error.otherDraft && !["ADMIN_MUTATION_BUSY","ADMIN_MUTATION_PREVIOUS_RESOLVED"].includes(error.message)){
+            try{
+              if(getAdminMutationClient().workflowStatus()){
+                editor.dataset.recovery=error.message==="ADMIN_WORKFLOW_NOT_ACCEPTED"?"retry":"check";
+                editor.dataset.recoveryNotice=String(sendNotification);
+              }
+            }catch{}
+          }
           adminWorkflowSetSaving(editor, false);
           adminWorkflowSetFeedback(
             editor,
-            adminMutationErrorMessage(error.message) || (error.message === "ADMIN_WORKFLOW_LOCAL_UPDATE_FAILED"
+            adminMutationErrorMessage(error.otherDraft ? "ADMIN_WORKFLOW_OTHER_DRAFT" : error.message) || (error.message === "ADMIN_WORKFLOW_LOCAL_UPDATE_FAILED"
               ? "訂單已儲存，但畫面更新失敗，請重新整理確認最新資料。"
               : "儲存結果尚未確認，請重新讀取確認。"),
             true,
           );
+          if(editor.dataset.recovery){
+            editor.closest('.admin-list-inline-editor')?.scrollIntoView({block:'nearest',inline:'center'});
+          }
         } finally {
           try {
             if (editor.dataset.saving === "true") adminWorkflowSetSaving(editor, false);

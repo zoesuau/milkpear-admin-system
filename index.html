@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-release-version="20261229-batch-phone-v1">
+<html lang="zh-Hant" data-release-version="20261230-workflow-receipt-v1">
   <head>
     <meta charset="UTF-8" />
     <meta name="admin-release" content="20261106-auth-502-recovery-v1" />
@@ -13,7 +13,7 @@
     <link rel="preload" as="script" href="./customer-config.js?v=20261027-settings-spacing-production-v2" />
     <link rel="preload" as="script" href="./admin-direct-response.js?v=20261106-order-read-efficiency-v1" />
     <link rel="preload" as="script" href="./admin-diagnostics.js?v=poll-diagnostics-20261226-v1" />
-    <link rel="preload" as="script" href="./admin-mutation-recovery.js?v=20261019-label-fields-v1" />
+    <link rel="preload" as="script" href="./admin-mutation-recovery.js?v=workflow-receipt-20261230-v1" />
     <link rel="preload" as="script" href="./admin-early-startup.js?v=active-20261226" />
     <link rel="preload" as="script" href="./admin-session-storage.js?v=20261128-explicit-signout-v1" />
     <link rel="preload" as="style" href="./admin-style.d5f1793a3881976f.css" />
@@ -23,7 +23,7 @@
     <script src="./admin-diagnostics.js?v=poll-diagnostics-20261226-v1"></script>
     <script src="./admin-early-startup.js?v=active-20261226"></script>
     <script src="./admin-reopen.js?v=reload-20261226"></script>
-    <script src="./admin-mutation-recovery.js?v=20261019-label-fields-v1"></script>
+    <script src="./admin-mutation-recovery.js?v=workflow-receipt-20261230-v1"></script>
     <link
       rel="stylesheet"
       media="print"
@@ -112,6 +112,41 @@
         .shipping-print-date-tools .shipping-print-date-row { grid-template-columns:1fr 1fr; }
       }
     </style>
+    <style>
+      #order-page-section:has(.admin-list-inline-editor [data-recovery]) .admin-card-list-header > span:nth-child(2),
+      #order-page-section:has(.admin-list-inline-editor [data-recovery]) .cards-container.admin-card-view-list .card:not(.is-view-expanded) .admin-card-list-recipient {
+        position:static;
+      }
+      @media (max-width: 720px) {
+        #order-page-section .admin-list-inline-editor:has([data-recovery]) {
+          max-width:calc(100vw - 80px);
+        }
+        #order-page-section .admin-list-inline-editor:has([data-recovery]) .admin-list-inline-cancel:disabled {
+          display:none;
+        }
+      }
+      #adminMutationResultStatus button { padding:8px 14px;color:#345944;background:#f4faf5;border:1px solid #a9c6af;border-radius:9px;font-size:15px;cursor:pointer; }
+      #order-page-section .admin-workflow-editor[data-recovery] .admin-workflow-actions,
+      #order-page-section .admin-workflow-editor[data-saving="true"] .admin-workflow-actions {
+        flex-wrap:wrap;align-items:stretch;
+      }
+      #order-page-section .admin-workflow-editor[data-recovery] .admin-workflow-feedback,
+      #order-page-section .admin-workflow-editor[data-saving="true"] .admin-workflow-feedback {
+        flex:1 0 100%;font-size:14px;line-height:1.55;overflow-wrap:anywhere;
+      }
+      #order-page-section .admin-workflow-editor[data-recovery] .admin-workflow-buttons {
+        width:100%;min-width:0;
+      }
+      #order-page-section .admin-workflow-editor[data-recovery] .admin-workflow-save {
+        flex:1 1 auto;min-height:44px;max-width:100%;height:auto;white-space:normal;
+      }
+      #order-page-section .admin-list-inline-editor .admin-workflow-editor[data-recovery] .admin-workflow-feedback {
+        clip-path:none;width:100%;height:auto;position:static;padding:4px;
+      }
+      #order-page-section .admin-list-inline-editor .admin-workflow-editor[data-recovery] {
+        flex-wrap:wrap;
+      }
+    </style>
   </head>
 
   <body>
@@ -140,7 +175,7 @@
       </div>
     </div>
 
-    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=batch-phone-20261229-v1" />
+    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=workflow-receipt-20261230-v1" />
     <div class="admin-tab-bar">
       <button
         type="button"
@@ -1965,7 +2000,7 @@
     <link rel="stylesheet" href="./order-edit-review.css?v=20261225">
     <link rel="stylesheet" href="./variant-editor-20261211.css?v=rows-20261226">
     <script src="./variant-editor-20261211.js?v=freight-20261226"></script>
-    <script src="./admin-app.variants-20261211.js?v=batch-phone-20261229-v1"></script>
+    <script src="./admin-app.variants-20261211.js?v=workflow-receipt-20261230-v1"></script>
     <script defer src="./admin-date-menu.js?v=farm-select-20261226"></script>
     <script src="./blackcat-pdf-layout.js?v=20261102-short-label-phone-left-v1"></script>
     <script src="./blackcat-shipping.js?v=dialogs-20261226"></script>
