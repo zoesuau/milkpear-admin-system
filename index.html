@@ -181,7 +181,7 @@
       </div>
     </div>
 
-    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=dispatch-save-20270101-v1" />
+    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=gift-skip-20270102-v1" />
     <div class="admin-tab-bar">
       <button
         type="button"
@@ -221,7 +221,20 @@
       </div>
     <section id="order-page-section">
       <style>
-        #line-notice-status {margin:12px auto;padding:12px 16px;border-radius:12px;background:#fff4dd;color:#70420c;line-height:1.65;overflow-wrap:anywhere}
+        .line-notice-slot{position:relative;height:46px;margin:6px 0;min-width:0}
+        .line-notice-empty{font-size:14px;color:#526557;line-height:46px}
+        #line-notice-status:not([hidden])+.line-notice-empty{display:none}
+        #line-notice-status{position:absolute;inset:0 0 auto;border-radius:12px;border:1px solid #e9cf9e;background:#fff9ed;color:#754114;line-height:1.5;overflow-wrap:anywhere}
+        #line-notice-status:has(details[open]){box-shadow:0 10px 24px #4c341524;z-index:40}
+        #line-notice-status summary{padding:10px 12px;line-height:24px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+        #line-notice-status section{max-height:min(45vh,420px);overflow-y:auto;overscroll-behavior:contain;padding:0 12px 10px}
+        #line-notice-status section div{border-top:1px solid #e9cf9e}
+        #line-notice-status .line-notice-action{margin:0}
+        .order-change-alert .admin-notification-decision-actions button{min-width:0;padding:8px 4px;min-height:44px;font-size:14px;line-height:1.4}
+        #adminNotificationSkipContext{margin-bottom:8px;color:#754114;overflow-wrap:anywhere;font-weight:700}
+        #adminNotificationSkipModal .modal-container{max-height:92dvh}
+        #adminNotificationSkipModal .modal-body{overflow:auto}
+        .skip-done{margin-top:8px;color:#526557;font-size:14px}
         #line-notice-status summary {font-weight:700}
         #line-notice-status details {border:0;margin:0;padding:0}
         #line-notice-status details div {padding:10px 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -242,7 +255,6 @@
         }
       </style>
       <div id="noticeProgress" role="status" aria-live="polite"></div>
-      <aside id="line-notice-status" aria-live="polite" hidden></aside>
       <div
         class="gas-test-panel hidden"
         id="adminStatusPanel"
@@ -278,6 +290,11 @@
               ➕ 新增訂單
             </button>
           </div>
+        </div>
+        <div id="adminMutationResultStatus" role="status" hidden></div>
+        <div id="orderNoticeStatus" class="line-notice-slot">
+            <aside id="line-notice-status" aria-live="polite" hidden></aside>
+            <span class="line-notice-empty">LINE 通知查詢中…</span>
         </div>
         <div id="adminSeasonEntryPoints" class="admin-season-entry-points" hidden>
           <button type="button" onclick="openAdminSeasonPreparation('history')">查看歷史</button>
@@ -1632,9 +1649,14 @@
         </div>
         <div class="modal-body">
           <div style="font-size:14px; line-height:1.7; color:#3f3f46">
-            此次不會傳送 LINE，並會清除待處理標記。請選擇原因，此內容不會讓客戶看到。
+            <div id="adminNotificationSkipContext"></div>
+            只略過上列異動的 LINE 通知。訂單明細仍會更新，客戶看不到以下原因。
           </div>
           <div class="admin-notification-skip-options">
+            <label class="admin-notification-skip-option">
+              <input type="radio" name="adminNotificationSkipReason" value="內部贈品，不需告知客戶" onchange="toggleAdminNotificationSkipOtherReason()" />
+              <span>內部贈品，不需告知客戶</span>
+            </label>
             <label class="admin-notification-skip-option">
               <input type="radio" name="adminNotificationSkipReason" value="已用電話或其他方式通知" onchange="toggleAdminNotificationSkipOtherReason()" />
               <span>已用電話或其他方式通知</span>
@@ -2006,7 +2028,7 @@
     <link rel="stylesheet" href="./order-edit-review.css?v=20261225">
     <link rel="stylesheet" href="./variant-editor-20261211.css?v=rows-20261226">
     <script src="./variant-editor-20261211.js?v=freight-20261226"></script>
-    <script src="./admin-app.variants-20261211.js?v=dispatch-save-20270101-v1"></script>
+    <script src="./admin-app.variants-20261211.js?v=gift-skip-20270102-v1"></script>
     <script defer src="./admin-date-menu.js?v=farm-select-20261226"></script>
     <script src="./blackcat-pdf-layout.js?v=20261102-short-label-phone-left-v1"></script>
     <script src="./blackcat-shipping.js?v=dialogs-20261226"></script>
