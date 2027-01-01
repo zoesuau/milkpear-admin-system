@@ -13,7 +13,7 @@
     <link rel="preload" as="script" href="./customer-config.js?v=20261027-settings-spacing-production-v2" />
     <link rel="preload" as="script" href="./admin-direct-response.js?v=20261106-order-read-efficiency-v1" />
     <link rel="preload" as="script" href="./admin-diagnostics.js?v=poll-diagnostics-20261226-v1" />
-    <link rel="preload" as="script" href="./admin-mutation-recovery.js?v=workflow-receipt-20261230-v1" />
+    <link rel="preload" as="script" href="./admin-mutation-recovery.js?v=dispatch-save-20270101-v1" />
     <link rel="preload" as="script" href="./admin-early-startup.js?v=active-20261226" />
     <link rel="preload" as="script" href="./admin-session-storage.js?v=20261128-explicit-signout-v1" />
     <link rel="preload" as="style" href="./admin-style.d5f1793a3881976f.css" />
@@ -23,7 +23,7 @@
     <script src="./admin-diagnostics.js?v=poll-diagnostics-20261226-v1"></script>
     <script src="./admin-early-startup.js?v=active-20261226"></script>
     <script src="./admin-reopen.js?v=reload-20261226"></script>
-    <script src="./admin-mutation-recovery.js?v=workflow-receipt-20261230-v1"></script>
+    <script src="./admin-mutation-recovery.js?v=dispatch-save-20270101-v1"></script>
     <link
       rel="stylesheet"
       media="print"
@@ -113,6 +113,12 @@
       }
     </style>
     <style>
+      #adminMutationResultStatus,.schedule-card-status {background:#fff9ed;color:#754114;border:1px solid #e9cf9e;padding:12px;border-radius:12px;line-height:1.5;margin:10px 0;overflow-wrap:anywhere}
+      #adminMutationResultStatus[hidden]{display:none}
+      .schedule-result,.schedule-card-status {display:flex;align-items:center;flex-wrap:wrap;gap:8px;grid-column:1/-1}
+      .schedule-result {padding-top:8px}
+      .schedule-result>span,.schedule-card-status>span{flex:1 1 230px}
+      .schedule-result button,.schedule-card-status button {min-height:44px;background:white;max-width:100%}
       #order-page-section:has(.admin-list-inline-editor [data-recovery]) .admin-card-list-header > span:nth-child(2),
       #order-page-section:has(.admin-list-inline-editor [data-recovery]) .cards-container.admin-card-view-list .card:not(.is-view-expanded) .admin-card-list-recipient {
         position:static;
@@ -175,7 +181,7 @@
       </div>
     </div>
 
-    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=workflow-receipt-20261230-v1" />
+    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=dispatch-save-20270101-v1" />
     <div class="admin-tab-bar">
       <button
         type="button"
@@ -2000,7 +2006,7 @@
     <link rel="stylesheet" href="./order-edit-review.css?v=20261225">
     <link rel="stylesheet" href="./variant-editor-20261211.css?v=rows-20261226">
     <script src="./variant-editor-20261211.js?v=freight-20261226"></script>
-    <script src="./admin-app.variants-20261211.js?v=workflow-receipt-20261230-v1"></script>
+    <script src="./admin-app.variants-20261211.js?v=dispatch-save-20270101-v1"></script>
     <script defer src="./admin-date-menu.js?v=farm-select-20261226"></script>
     <script src="./blackcat-pdf-layout.js?v=20261102-short-label-phone-left-v1"></script>
     <script src="./blackcat-shipping.js?v=dialogs-20261226"></script>

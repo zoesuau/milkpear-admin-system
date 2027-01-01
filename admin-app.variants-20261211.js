@@ -306,6 +306,7 @@
       }
 
       function hideAdminAuthOverlay() {
+        if(adminInitialOrdersReady && !adminAuthBlocksDataLoad)drawScheduleStatus();
         if (adminAuthBlocksDataLoad || (adminStartupGuardEnabled && !adminInitialOrdersReady)) return;
         if (!adminViewRestored && adminInitialOrdersReady) {
           try { restoreAdminTab(); } catch { switchAdminTab("orders"); }
@@ -327,7 +328,8 @@
           ADMIN_WORKFLOW_NOT_ACCEPTED:"系統尚未受理。可用原本的內容和通知選項重試。",
           ADMIN_WORKFLOW_RESULT_MISMATCH:"回覆與原操作不符，已停止重送。請聯絡管理員核對。",
           ADMIN_WORKFLOW_ENTRY_CHANGED:"待查的操作已變更，請先同步最新訂單。",
-          ADMIN_WORKFLOW_OTHER_DRAFT:"上一筆儲存仍待查證，這次修改尚未送出。請先查證上一筆。",
+          ADMIN_WORKFLOW_OTHER_DRAFT:"原操作仍待核對，這次修改尚未送出。請查證原操作。",
+          ADMIN_WORKFLOW_SEPARATOR:"尚有出貨安排待查證，這次修改尚未送出。請先在訂單列表核對。",
           ADMIN_MUTATION_FORBIDDEN:"請以原操作帳號登入並查證，不要重新送出。",
           ADMIN_SESSION_REQUIRED:"登入已過期，請重新登入後查證原操作。",
         })[code] || "";
@@ -353,7 +355,35 @@
       function workflowBannerActions(banner,state) {
         if(['saving','checking','resolved'].includes(state))return;
         let status;
-        try{status=adminMutationClient?.workflowStatus()}catch{return}
+        try{
+          if(adminMutationClient?.contentStatus?.()){
+            if(contentSaving || state==='CONTENT_RETRY')return;
+            const check=document.createElement("button");
+            check.type="button";
+            check.className="btn-outline";
+            check.textContent="查證上次修改";
+            check.style.cssText="display:block;margin-top:8px;min-height:44px";
+            check.onclick=async()=>{
+              if(awaitingAdminOrders() || contentSaving)return;
+              const token=(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+              if(!token){showAdminAuthOverlay("請重新登入 LINE 後查證",true);return}
+              check.disabled=true;
+              try{
+                const result=await (await adminMutationClient.checkContent(token)).json();
+                banner.hidden=false;
+                banner.textContent=result.ok?"已確認上次修改成功，請同步最新訂單。":"上次修改沒有成功，請核對訂單。";
+              }catch(error){
+                banner.hidden=false;
+                banner.textContent=adminMutationErrorMessage(error.message)||"暫時無法查證，請稍後再試。";
+                check.disabled=false;
+                if(adminMutationClient.contentStatus())banner.append(check);
+              }
+            };
+            banner.append(check);
+            return;
+          }
+          status=adminMutationClient?.workflowStatus();
+        }catch{return}
         if(!status)return;
         const button=document.createElement('button');
         button.type='button';button.className='btn-outline';
@@ -401,23 +431,228 @@
           discard.addEventListener('click',()=>check(true));banner.append(discard);
         }
       }
+      function waitForWorkflowCheck(ms,token) {
+        const available=()=>{
+          try{
+            return !document.hidden && !adminBrowserIsOffline() && !adminAuthBlocksDataLoad &&
+              !adminPersistentSessionChangePending &&
+              (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY)===token;
+          }catch{return false}
+        };
+        if(!available())return false;
+        return new Promise(resolve=>{
+          const stop=()=>finish(false);
+          const finish=ready=>{
+            clearTimeout(timer);
+            document.removeEventListener("visibilitychange",stop);
+            window.removeEventListener("offline",stop);
+            window.removeEventListener("pagehide",stop);
+            resolve(ready);
+          };
+          const timer=setTimeout(()=>finish(available()),ms);
+          document.addEventListener("visibilitychange",stop);
+          window.addEventListener("offline",stop);
+          window.addEventListener("pagehide",stop);
+        });
+      }
+      // Separate unresolved receipts only for independent single-order scheduling.
+      // No customer fields, original draft, payment state or token in tab storage.
+      const schedulePrefix=ADMIN_STORAGE_NAMESPACE+":pending-schedule-v2:";
+      const scheduleIds=new Map();
+      let scheduleBusy=false, scheduleDraw=0, scheduleFeedback="";
+      async function scheduleScope(no){
+        if(!scheduleIds.has(no)){
+          const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("schedule/"+no));
+          scheduleIds.set(no,Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join(""));
+        }
+        return scheduleIds.get(no);
+      }
+      function scheduleKeys(){
+        const keys=[];
+        for(let i=0;i<sessionStorage.length;i++){
+          const k=sessionStorage.key(i);
+          if(k?.startsWith(schedulePrefix))keys.push(k.slice(schedulePrefix.length));
+        }
+        return keys;
+      }
+      function mutationHost(){
+        let box=document.getElementById("adminMutationResultStatus");
+        if(!box){
+          box=document.createElement("div");
+          box.id="adminMutationResultStatus";box.setAttribute("role","status");
+          document.getElementById("adminSeasonEntryPoints").before(box);
+        }
+        return box;
+      }
+      function makeScheduleRouter(base){
+        const client=id=>window.createAdminMutationClient({
+          storageKey:schedulePrefix+id,storage:sessionStorage,url:GAS_ORDERS_API_URL,fetch:seasonFetch,
+          workflowClock:()=>Date.now()+seasonClockOffset,diagnostics:window.AdminDiagnostics,
+          waitForWorkflowCheck,
+          onState:state=>{
+            const text={checking:"正在查證原操作，請勿重複送出。",followingAdmission:"正在等系統受理，稍後會自動查證。",followingPending:"已受理，正在自動確認結果。"}[state];
+            const editor=scheduleCard(id)?.querySelector('.admin-workflow-editor[data-saving="true"]');
+            if(editor && text)adminWorkflowSetFeedback(editor,text);
+            if(!scheduleBusy)drawScheduleStatus();
+          }
+        });
+        async function run(fn){
+          if(scheduleBusy)throw Error('ADMIN_MUTATION_BUSY');
+          scheduleBusy=true;scheduleFeedback="";
+          try{return await fn()}
+          finally{
+            scheduleBusy=false;drawScheduleStatus();
+            if(contentWakeDeferred && !contentSaving){contentWakeDeferred=false;requestAdminWake(true)}
+          }
+        }
+        return {...base, scoped:client,
+          hasPending:()=>base.hasPending()||scheduleKeys().length>0,
+          async fetch(url,options){
+            if(!base.supported(url,options))return base.fetch(url,options);
+            return run(async()=>{
+              const p=JSON.parse(options.body);
+              const keys=scheduleKeys();
+              if(base.hasPending() || p.action!=="adminUpdateOrderWorkflow"){
+                if(keys.length)throw Error("ADMIN_WORKFLOW_SEPARATOR");
+                return base.fetch(url,options);
+              }
+              const id=await scheduleScope(p.orderNo);
+              const own=latestAdminOrders.find(o=>o.orderNo===p.orderNo);
+              const single=own && !own.groupOrderId && own.orderSource!=="團體訂單";
+              if(!single && !keys.includes(id)){
+                if(keys.length)throw Error("ADMIN_WORKFLOW_SEPARATOR");
+                return base.fetch(url,options);
+              }
+              if(noticeToken()!==p.adminSessionToken || awaitingAdminOrders())throw Error("ADMIN_SESSION_REQUIRED");
+              return client(id).fetch(url,options);
+            });
+          },
+          checkOne:(id,token,discard)=>run(()=>client(id).checkWorkflow(token,discard)),
+          checkWorkflow:(token,discard)=>run(()=>base.checkWorkflow(token,discard)),
+          checkContent:token=>run(()=>base.checkContent(token)),
+        };
+      }
+      function scheduleCard(id){
+        return [...document.querySelectorAll("#cards-container .card[data-order-no]")].find(c=>scheduleIds.get(c.dataset.orderNo)===id);
+      }
+      function scheduleHint(status){
+        if(status.discard)return "系統尚未受理。可在原卡重試相同資料，或放棄重試。";
+        if(status.accepted)return "系統已受理，待查證結果。請勿重送。";
+        return workflowRecoveryMessage(status.phase)||"儲存結果待查證，請勿重送。";
+      }
+      async function checkSchedule(id,discard){
+        if(scheduleBusy||awaitingAdminOrders())return;
+        const token=noticeToken();
+        if(!token){showAdminAuthOverlay("請重新登入後查證",true);return}
+        if(discard&&!window.confirm("確定放棄這筆未受理的儲存？不會送出通知。"))return;
+        const card=scheduleCard(id),no=card?.dataset.orderNo;
+        const editor=card?.querySelector('.admin-workflow-editor[data-recovery]');
+        const label=(no||"操作 "+id.slice(-6))+"　";
+        try{
+          const response=await getAdminMutationClient().checkOne(id,token,discard);
+          if(token!==noticeToken())return;
+          if(!response){
+            if(editor){
+              delete editor.dataset.recovery;delete editor.dataset.recoveryNotice;
+              const cancel=editor.closest('.admin-list-inline-editor')?.querySelector('.admin-list-inline-cancel');
+              if(cancel)cancel.disabled=false;
+              adminWorkflowSetSaving(editor,false);adminWorkflowRefreshDirtyState(editor);
+              adminWorkflowSetFeedback(editor,"已放棄重試，畫面上的修改尚未儲存。");
+            }
+            scheduleFeedback=label+"已放棄重試，沒有送出修改。";
+          }else{
+            const result=await response.json();
+            scheduleFeedback=(result?.order?.orderNo||no||"原操作")+"　"+(result.ok?"已確認上次儲存成功。請同步最新訂單。":"上次儲存未成功，請核對訂單。");
+            if(editor){
+              editor.dataset.recovery="refresh";syncWorkflowRecovery(editor);
+              adminWorkflowSetFeedback(editor,scheduleFeedback,!result.ok);
+            }
+            // A historical receipt can be older than the currently displayed order.
+            if(result.ok&&result.quick)rememberSchedule(result.order,result.requestKey);
+          }
+        }catch(e){
+          if(e.message==="ADMIN_SESSION_REQUIRED"){
+            (window.AdminSessionStorage||sessionStorage).removeItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+            showAdminAuthOverlay("登入已過期，請重新登入 LINE",true);
+          }
+          scheduleFeedback=label+(adminMutationErrorMessage(e.message)||"查證失敗，請稍後再查。");
+          if(editor){editor.dataset.recovery=e.message==="ADMIN_WORKFLOW_NOT_ACCEPTED"?"retry":"check";syncWorkflowRecovery(editor);adminWorkflowSetFeedback(editor,scheduleFeedback,true)}
+        }
+        drawScheduleStatus();
+      }
+      function drawScheduleStatus(){
+        const stamp=++scheduleDraw;
+        renderScheduleStatus(stamp).catch(()=>{
+          if(stamp!==scheduleDraw)return;
+          const host=mutationHost();host.hidden=false;host.textContent="待查證紀錄無法讀取，請先核對原操作。";
+        });
+      }
+      async function renderScheduleStatus(stamp){
+        const keys=scheduleKeys();
+        if(!keys.length&&!scheduleFeedback&&!document.querySelector("[data-schedule-status]"))return;
+        const client=getAdminMutationClient();
+        if(client.contentStatus()||client.workflowStatus())return;
+        const names=new Map();
+        if(keys.length && adminInitialOrdersReady && !adminAuthBlocksDataLoad){
+          for(const o of latestAdminOrders){
+            const id=await scheduleScope(o.orderNo);
+            if(stamp!==scheduleDraw)return;
+            if(keys.includes(id))names.set(id,o.orderNo);
+            if(names.size===keys.length)break;
+          }
+        }
+        if(stamp!==scheduleDraw)return;
+        const restore=keepScheduleAnchor(document.activeElement?.closest(".card")?document.activeElement:null);
+        const host=mutationHost(), frag=document.createDocumentFragment();
+        document.querySelectorAll(".schedule-card-status").forEach(x=>x.remove());
+        const text=(parent,value,tag="div")=>{const el=document.createElement(tag);el.textContent=value;parent.append(el);return el};
+        const action=(row,title,fn)=>{
+          const b=text(row,title,"button");b.type="button";b.className="btn-outline";b.disabled=scheduleBusy;b.onclick=fn;
+        };
+        if(scheduleFeedback)text(frag,scheduleFeedback);
+        if(keys.length)text(frag,"出貨安排 · "+keys.length+" 筆待查證","strong");
+        for(const id of keys){
+          const status=client.scoped(id).workflowStatus();
+          if(!status)throw Error("INVALID");
+          const no=names.get(id), card=no&&scheduleCard(id);
+          const row=text(frag,"");row.className="schedule-result";
+          text(row,(no||"操作 "+id.slice(-6))+"　"+scheduleHint(status),"span");
+          if(no)action(row,"定位訂單",()=>{
+            if(!scheduleCard(id)){
+              if(!getFilteredAdminCards().some(x=>x.order?.orderNo===no)){
+                scheduleFeedback="請先清除篩選條件，再定位 "+no;drawScheduleStatus();return;
+              }
+              if(document.querySelector('.card[data-content-editing=true],.admin-workflow-save:not(:disabled),.admin-list-inline-editor')){
+                scheduleFeedback="請先保留目前草稿，再切換頁面。";drawScheduleStatus();return;
+              }
+              moveAdminPageToOrder(no);applyCurrentFilter();
+            }
+            scrollAdminOrderCardIntoView(no);
+          });
+          action(row,"查證上次儲存",()=>checkSchedule(id,false));
+          if(status.discard)action(row,"放棄重試",()=>checkSchedule(id,true));
+          if(card){
+            const item=document.createElement("div");item.className="schedule-card-status";
+            text(item,scheduleHint(status),"span");action(item,"查證原操作",()=>checkSchedule(id,false));card.prepend(item);
+          }
+        }
+        host.replaceChildren(frag);host.hidden=!keys.length&&!scheduleFeedback;
+        if(keys.length||scheduleFeedback)host.dataset.scheduleStatus="1";else delete host.dataset.scheduleStatus;
+        restore();
+      }
+      window.addEventListener("pageshow",drawScheduleStatus);
       let adminMutationClient = null;
       function getAdminMutationClient() {
         if (typeof window.createAdminMutationClient !== "function") throw new Error("ADMIN_MUTATION_CLIENT_UNAVAILABLE");
-        if (!adminMutationClient) adminMutationClient = window.createAdminMutationClient({
+        if (!adminMutationClient) adminMutationClient = makeScheduleRouter(window.createAdminMutationClient({
+          waitForWorkflowCheck,
           url: GAS_ORDERS_API_URL, fetch: seasonFetch, storage: sessionStorage,
           workflowClock: () => Date.now()+seasonClockOffset,
           storageKey: `${ADMIN_STORAGE_NAMESPACE}:pending-order-mutation-v1`,
           diagnostics: window.AdminDiagnostics,
           onState: (state) => {
-            let banner = document.getElementById("adminMutationResultStatus");
-            if (!banner) {
-              banner = document.createElement("div");
-              banner.id = "adminMutationResultStatus";
-              banner.setAttribute("role", "status");
-              banner.style.cssText = "padding:12px;margin:12px;border:1px solid #dbe4df;border-radius:12px;background:white";
-              (document.querySelector("main") || document.body).prepend(banner);
-            }
+            contentProgress(state);
+            const banner=mutationHost();
             const messages = {
               saving: "正在儲存…",
               checking: "回覆尚未確認，正在查證儲存結果；請勿重複送出。",
@@ -432,18 +667,15 @@
             }
             banner.hidden = state === "resolved";
           },
-        });
+        }));
         return adminMutationClient;
       }
       window.addEventListener("DOMContentLoaded",()=>{
         try{
           const status=getAdminMutationClient().workflowStatus();
-          if(!status)return;
-          const banner=document.createElement("div");
-          banner.id="adminMutationResultStatus";banner.setAttribute("role","status");
-          banner.style.cssText="padding:12px;margin:12px;border:1px solid #dbe4df;border-radius:12px;background:white";
+          if(!status && !adminMutationClient.contentStatus?.())return;
+          const banner=mutationHost();
           banner.textContent="上次儲存的結果尚未確認。請先查證，避免重複操作。";
-          (document.querySelector("main")||document.body).prepend(banner);
           workflowBannerActions(banner,"unknown");
         }catch{}
       },{once:true});
@@ -458,6 +690,13 @@
           SEASON_GROUP_ARCHIVED: "團單含已封存子單，已停止整團操作。",
           SEASON_DATE_ARCHIVED: "日期落在已封存的產季，請重新確認。",
           SEASON_REGISTRY_UNAVAILABLE: "無法確認產季，暫停儲存。請保留內容稍後再試。",
+          CONTENT_RETRY: "系統剛才忙碌，正在用同一編號重試。",
+          CONTENT_PENDING: "已受理，仍在處理。請稍後查證，請勿重送。",
+          CONTENT_CHECK_FAILED: "仍無法確認儲存結果。請保留內容，恢復連線後查證。",
+          CONTENT_RESULT_MISMATCH: "回覆與原操作不符。請保留內容，先核對訂單。",
+          CONTENT_NOT_ACCEPTED: "已確認未受理，修改已保留。請稍後再按儲存。",
+          CONTENT_LEGACY_ABSENT: "舊操作查無紀錄。請保留相同內容，按重試原修改。",
+          CONTENT_DRAFT_CHANGED: "內容或登入狀態已變更，停止送出。請先核對訂單。",
           ADMIN_MUTATION_UNCONFIRMED: "儲存結果尚未確認，請保留目前內容，再按原操作查證；請勿改用其他方式重送。",
           ADMIN_MUTATION_BUSY: "另一筆儲存或結果查證尚未完成，請稍候。",
           ADMIN_MUTATION_PREVIOUS_RESOLVED: "上一筆操作結果已確認；本次不同的修改尚未送出，請確認後再儲存。",
@@ -471,6 +710,7 @@
         const client=getAdminMutationClient();
         if(typeof client.workflowStatus!=="function" && typeof options?.body==="string" &&
            JSON.parse(options.body)?.action==="adminUpdateOrderWorkflow")throw Error("ADMIN_MUTATION_CLIENT_UNAVAILABLE");
+        if (options?.contentCurrent && typeof client.contentStatus!=="function") throw Error("ADMIN_MUTATION_CLIENT_UNAVAILABLE");
         return client.fetch(url, options);
       }
 
@@ -8134,7 +8374,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           const liveVersion = adminOrders.adminReadMeta?.snapshotLiveVersion;
           // A committed edit does not advance the season revision. Refresh the
           // locked editor even when the workspace reports the same revision.
-          const refreshSavedWorkflow = document.querySelector('.admin-workflow-editor[data-recovery="refresh"]');
+          const refreshSavedWorkflow = document.querySelector('.admin-workflow-editor[data-recovery="refresh"]') || !!scheduleFeedback;
           if (refreshSavedWorkflow || !adminInitialOrdersReady || adminOrderReadMeta.serverFiltered || !liveVersion || liveVersion !== adminOrderReadMeta.snapshotLiveVersion) {
             if (!renderAdminOrders(adminOrders)) {
               setAdminRefreshState(false, "重新整理失敗，原本畫面已保留；請稍後再試。");
@@ -8147,6 +8387,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             updateNotifyButton();
             applyReadOnlyModeToRealOrders();
           }
+          if(refreshSavedWorkflow)scheduleFeedback="";
           adminInitialOrdersReady = true;
           adminOrderPageNeedsRefresh = false;
           clearAdminNetworkRecoveryPending("orders");
@@ -8503,6 +8744,79 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
       let quickLineOwner = "", quickLineTasks = new Set();
       const noticeToken = () => (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+      // A dispatch report applies only to the exact schedule that produced it.
+      const scheduleProgress=new Map();
+      function rememberSchedule(order,key){
+        if(!order?.orderNo || !order.expectedShippingDate || !order.editVersion || !key)return;
+        const current=scheduleProgress.get(order.orderNo);
+        if(current?.key===key)return;
+        scheduleProgress.set(order.orderNo,{key,epoch:seasonListEpoch,owner:noticeToken(),
+          date:order.expectedShippingDate,version:order.editVersion,status:"pending_send"});
+      }
+      function trackedSchedule(order){
+        const entry=scheduleProgress.get(order?.orderNo);
+        if(!order || !entry||entry.owner!==noticeToken()||entry.epoch!==seasonListEpoch||
+           entry.date!==order.expectedShippingDate||order.orderStatus!=="已安排出貨"||
+           order.actualShippingDate||order.shippingDateNoticeMode==="reschedule"||
+           entry.version!==order.editVersion)return null;
+        if(order.lastNotificationType==="schedule_notice" && order.notificationStatus==="sent")entry.status="sent";
+        if(entry.status!=="sent" && ["failed","review_required","manual_required","skipped"].includes(order.notificationStatus))
+          entry.status=order.notificationStatus;
+        return entry;
+      }
+      function scheduleText(entry){
+        return entry.status==="sent" ? "LINE 已受理出貨日期通知" :
+          entry.status==="manual_required" ? "請人工通知客戶" :
+          entry.status==="pending_send" ? "LINE 通知已登記，處理中" : "通知結果待查核，請查看 LINE 通知";
+      }
+      function updateScheduleProgress(group,report){
+        if(!group.date || group.nos.length!==1)return;
+        const no=group.nos[0],order=getLatestAdminOrder(no),entry=trackedSchedule(order);
+        if(!entry || entry.key!==group.key || entry.status==="sent")return;
+        if(report.sent===1)entry.status="sent";
+        else if(report.manual)entry.status="manual_required";
+        else if(report.review)entry.status="review_required";
+        const card=[...document.querySelectorAll("#cards-container .card")].find(c=>c.dataset.orderNo===no);
+        const title=card?.querySelector(".order-change-title");
+        if(title && card.dataset.editVersion===entry.version){
+          title.textContent=scheduleText(entry);
+          card.querySelector(".admin-shipping-date-notice-action")?.remove();
+        }
+      }
+      function keepScheduleAnchor(node){
+        if(!node)return ()=>{};
+        const top=node.getBoundingClientRect().top;
+        const correct=()=>{
+          if(!node.isConnected)return;
+          let shift=node.getBoundingClientRect().top-top;
+          for(let box=node.parentElement;box&&Math.abs(shift)>0.5;box=box.parentElement){
+            if(box.scrollHeight<=box.clientHeight||!/(auto|scroll)/.test(getComputedStyle(box).overflowY))continue;
+            box.scrollBy({top:shift,behavior:"instant"});
+            shift=node.getBoundingClientRect().top-top;
+          }
+          if(Math.abs(shift)>0.5)window.scrollBy({top:shift,behavior:"instant"});
+        };
+        return ()=>{correct();requestAnimationFrame(correct)};
+      }
+      function keepOtherCard(order,restoreState){
+        const cards=[...document.querySelectorAll("#cards-container > .card")];
+        const old=cards.find(c=>c.dataset.orderNo===order.orderNo);
+        if(!old)return false;
+        const anchor=cards.find(c=>c!==old&&(c.contains(document.activeElement)||adminCardHasBlockingWork(c)||
+          c.querySelector('.admin-workflow-save:not(:disabled)')||c.classList.contains("is-view-expanded")));
+        if(!anchor)return false;
+        const restore=keepScheduleAnchor(anchor.contains(document.activeElement)?document.activeElement:anchor);
+        const el=document.createElement("template");el.innerHTML=buildAdminOrderCardHtml(order).trim();
+        const fresh=el.content.firstElementChild;
+        if(!fresh?.classList.contains("card"))return false;
+        if(old.classList.contains("is-view-expanded"))fresh.classList.add("is-view-expanded");
+        const details=new Set(restoreState?.openDetails||[]);
+        for(const d of fresh.querySelectorAll("details"))if(details.has(getAdminOrderCardDetailsKey(d)))d.open=true;
+        old.replaceWith(fresh);syncAdminCardExpandButton(fresh);
+        syncBatchSelectionUi();renderShippingManifest();drawScheduleStatus();
+        restore();
+        return true;
+      }
       function clearNoticeGroups() {
         activeNoticeGroups.clear();
         noticeTurns=Promise.resolve();noticeSerial=0;
@@ -8531,6 +8845,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         group.text.replaceChildren(...parts);
         group.element.classList.toggle("attention",Boolean((interrupted && waiting) || review || manual));
         group.report=report;
+        updateScheduleProgress(group,report);
         if (sent===total && !group.clearTimer) group.clearTimer=setTimeout(()=>{
           if (groupCurrent(group)) {group.element.remove();activeNoticeGroups.delete(group.key);}
         },20000);
@@ -8624,6 +8939,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         }
         if (!token || noticeChecking || document.hidden || adminBrowserIsOffline() ||
             nextAdminSyncDelay() === null || !orderListVisible()) return;
+        if (contentSaving || scheduleBusy) return;
         const delay = noticeNextCheck - Date.now();
         if (delay <= 0) void checkLineNotices(null,noticePage,true);
         else noticeTimer = window.setTimeout(() => scheduleLineNoticeCheck(),delay);
@@ -8738,6 +9054,15 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           const visibleAdminOrders = seasonViewEnabled ? adminOrders.slice() : mergePendingAdminSnapshotOrderOverlays(
             adminOrders,
           );
+          if(seasonViewEnabled){
+            for(let i=0;i<visibleAdminOrders.length;i++){
+              const row=visibleAdminOrders[i], current=getLatestAdminOrder(row.orderNo);
+              const progress=trackedSchedule(current);
+              if(progress && progress.before && progress.before!==progress.version &&
+                 row.editVersion===progress.before && !row.expectedShippingDate)
+                visibleAdminOrders[i]=current;
+            }
+          }
           const readMeta = adminOrders.adminReadMeta || {};
           adminOrderReadMeta = {
             ...readMeta,
@@ -8825,13 +9150,13 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           }
           latestAdminOrders = nextOrders;
           scheduleLineNoticeCheck(nextOrders);
-          moveAdminPageToOrder(orderNo);
-          applyCurrentFilter();
+          const retained=keepOtherCard(nextOrders.find(o=>o.orderNo===orderNo),restoreState);
+          if(!retained){moveAdminPageToOrder(orderNo);applyCurrentFilter();}
           updateStatsCounters();
           handleBatchCheckChange();
           updateNotifyButton();
           applyReadOnlyModeToRealOrders();
-          restoreAdminOrderCardAfterRender(restoreState || { orderNo });
+          if(!retained)restoreAdminOrderCardAfterRender(restoreState || { orderNo });
           if (adminOrderReadMeta.serverFiltered === true) {
             adminOrderPageNeedsRefresh = true;
             refreshAdminOrdersInBackground();
@@ -8875,6 +9200,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         if (adminWakeTimer !== null) return;
         adminWakeTimer = window.setTimeout(async () => {
           adminWakeTimer = null;
+          if (deferForContentSave()) return;
           if (document.hidden || adminBrowserIsOffline() || adminAuthBlocksDataLoad ||
               adminNetworkRecoveryInFlight || adminPersistentSessionChangePending) return;
           if (adminLiveSyncRunning || adminManualOrderRefreshPending || seasonReloading) return;
@@ -8914,6 +9240,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
       }
 
       function canRunAdminLiveOrderSync() {
+        if (contentSaving || scheduleBusy) return false;
         return !seasonReloading && ADMIN_ORDER_SNAPSHOT_CLIENT_ENABLED && (adminInitialOrdersReady || (adminInitialOrderLoadSettled && adminNetworkRecoveryPending === "orders")) &&
           !adminAuthBlocksDataLoad && document.visibilityState !== "hidden" &&
           !adminBrowserIsOffline() && !adminCompleteWorkspacePromise && (!adminOrderSnapshotReadPromise || !adminOrderWorkspaceComplete) &&
@@ -8932,6 +9259,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
       async function runAdminLiveOrderSync(immediate = false) {
         adminLiveSyncTimer = null;
+        if (deferForContentSave()) return;
         if (adminLiveSyncRunning || (!immediate && nextAdminSyncDelay() === null)) return;
         applyPendingAdminCompleteWorkspace();
         if (!canRunAdminLiveOrderSync()) {
@@ -9033,6 +9361,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const queryRequestId = ++adminOrderQueryRequestId;
         adminBackgroundRefreshTimer = window.setTimeout(async () => {
           adminBackgroundRefreshTimer = null;
+          if (deferForContentSave()) return;
           const mutationRevision = adminOrderMutationRevision;
           const adminOrders = await fetchAdminOrdersFromGas({ silent: true });
           if (
@@ -9547,11 +9876,12 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           shippingDateNoticeMode === "reschedule"
             ? "出貨日期異動"
             : "出貨日期已確認";
-        const quickTask = canLineNotify && !shouldSendRescheduledShippingDateNotice &&
+        const tracked=trackedSchedule(order);
+        const quickTask = !!tracked || canLineNotify && !shouldSendRescheduledShippingDateNotice &&
           (quickLineTasks.has(lastNotificationType+"|"+orderNo) ||
           [...activeNoticeGroups.values()].some(g=>groupCurrent(g) && g.kind===lastNotificationType && g.nos.includes(orderNo) &&
             (!g.date || (g.date===expectedShippingDate && orderStatus==="已安排出貨"))));
-        const shouldShowOrderChangeAlert =
+        const shouldShowOrderChangeAlert = (tracked && notificationStatus!=="sent") ||
           shouldShowOrderChangeAlertForCard({
             isAdminCreatedOrder,
             orderStatus,
@@ -9951,7 +10281,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                 ? `
                   <div class="order-change-alert" style="display:block">
                     <div class="order-change-title">${
-                      quickTask && (shouldShowShipmentNoticeActionButton || shouldShowShippingDateNoticeActionButton)
+                      tracked ? scheduleText(tracked) : quickTask && (shouldShowShipmentNoticeActionButton || shouldShowShippingDateNoticeActionButton)
                         ? (notificationStatus==="pending_send"?"LINE 通知已登記，處理中":"請在 LINE 通知清單核對結果")
                         : shouldShowShipmentNoticeActionButton && notificationStatus==="manual_required"
                         ? "寄出已確認，請人工通知客戶"
@@ -10597,6 +10927,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
               editor.querySelector('.admin-content-product-fields').innerHTML =
                 '<div class="admin-content-product-list">' + items.map(item => buildAdminContentProductRow(item, false, groupChild)).join('') + '</div>' +
                 `<button type="button" class="admin-content-add-item" onclick="addAdminContentProductRow(this.closest('.card'))">＋新增品項</button>`;
+              editor.originalItems = items;
               editor.dataset.productsEditable = "true";
             }
             if (!Array.isArray(items)) {
@@ -10753,7 +11084,9 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           </div>
         `;
 
-        host.querySelector(".admin-content-editor").orderEditBase = { ...order };
+        const openedEditor=host.querySelector(".admin-content-editor");
+        openedEditor.orderEditBase = { ...order };
+        openedEditor.originalItems = parsedItems;
         card.dataset.contentEditing = "true";
         card
           .querySelector(".admin-content-edit-trigger")
@@ -11155,21 +11488,105 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         dialog.showModal();
       }
 
+      // One click owns validation, submission and any read-back. Never queue a
+      // second editor. An already running read may finish but cannot replay a draft.
+      let contentSaving = null;
+      let contentWakeDeferred = false;
+      function deferForContentSave() {
+        if (!contentSaving && !scheduleBusy) return false;
+        contentWakeDeferred = true;
+        return true;
+      }
+      function contentFields(editor) {
+        return JSON.stringify([...editor.querySelectorAll("input,textarea,select")]
+          .filter(el => !el.closest(".admin-content-product-fields"))
+          .map(el => [el.value, el.checked]));
+      }
+      function contentProgress(state) {
+        if (!contentSaving) return;
+        const feedback=contentSaving.querySelector(".admin-content-feedback");
+        const text={
+          saving:"正在儲存…",
+          checking:"正在查證儲存結果，請勿重複送出。",
+          CONTENT_PENDING:"已受理，正在確認結果…",
+          CONTENT_RETRY:"剛才未受理，正在自動重試…"
+        }[state];
+        if (text && feedback) feedback.textContent=text;
+      }
       async function saveAdminContentEdit(card) {
-        if (awaitingAdminOrders()) return;
-        const editor = card?.querySelector(".admin-content-editor");
-        const saveButton = editor?.querySelector(".admin-content-save");
-        const feedback = editor?.querySelector(".admin-content-feedback");
-        const order = editor?.orderEditBase;
-        if (!editor || !saveButton || !feedback || !order) return;
-        if (saveButton.disabled) return;
-        if (editor.dataset.shippedOnly !== "true" && (editor.dataset.catalogPending === "true" ||
-            adminEditCatalogFlight || adminProductCatalogReadFailed)) {
-          if (!adminEditCatalogFlight) void startAdminContentCatalogSync();
-          feedback.innerText = "請先確認最新商品資料，再儲存。";
+        const editor=card?.querySelector(".admin-content-editor");
+        const save=editor?.querySelector(".admin-content-save");
+        const feedback=editor?.querySelector(".admin-content-feedback");
+        if (!editor?.orderEditBase || !save || !feedback || save.disabled || awaitingAdminOrders()) return;
+        if (contentSaving) {
+          if (contentSaving!==editor) feedback.textContent="另一筆修改正在儲存，請稍候。";
           return;
         }
-
+        const order=editor.orderEditBase, revision=seasonRevision;
+        const session=()=>(window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
+        const token=session(), fields=contentFields(editor);
+        const current=()=> editor.isConnected && editor.orderEditBase===order && fields===contentFields(editor) &&
+          !awaitingAdminOrders() && !seasonRefreshNeeded && seasonRevision===revision && session()===token;
+        const pending=editor.dataset.catalogPending==="true";
+        const items=()=>JSON.stringify(getAdminContentEditorItems(card));
+        const initial=items();
+        const sameZone=isOffshoreShippingAddress(order.recipientAddress)===
+          isOffshoreShippingAddress(editor.querySelector(".admin-content-recipient-address")?.value.trim());
+        const unchanged=editor.dataset.productsEditable!=="true" ||
+          adminContentItemsEqual(editor.originalItems,getAdminContentEditorItems(card));
+        const simple=editor.dataset.shippedOnly==="true" || (unchanged && sameZone);
+        contentSaving=editor;
+        const sections=[...editor.querySelectorAll(".admin-content-section,.admin-content-cancel")];
+        sections.forEach(el=>el.inert=true);
+        save.disabled=true;
+        save.innerText="儲存中…";
+        feedback.className="admin-content-feedback";
+        feedback.textContent="正在儲存…";
+        try {
+          let checked=false;
+          if (!simple && (pending || adminEditCatalogFlight || adminProductCatalogReadFailed)) {
+            feedback.textContent="正在核對商品與金額，完成後會繼續儲存…";
+            const version=adminProductCatalogVersion;
+            const ok=await startAdminContentCatalogSync();
+            if (!ok) {
+              feedback.textContent="商品讀取失敗，尚未送出。請重新讀取商品後再儲存。";
+              return;
+            }
+            if ((!pending && (items()!==initial || version!==adminProductCatalogVersion)) ||
+                editor.dataset.catalogPending==="true" || (pending && !sameZone)) {
+              feedback.textContent="商品或運費資料已更新，請核對金額後再儲存。";
+              return;
+            }
+            checked=true;
+          }
+          if (!current()) throw Error("CONTENT_DRAFT_CHANGED");
+          const expected=items();
+          await submitAdminContentEdit(card, simple, checked, ()=>current() && (simple || items()===expected));
+        } catch(error) {
+          feedback.className="admin-content-feedback is-error";
+          feedback.textContent=adminContentErrorMessage(error.message);
+        } finally {
+          contentSaving=null;
+          sections.forEach(el=>el.inert=false);
+          save.disabled=false;
+          save.innerText="儲存內容";
+          try {
+            const phase=getAdminMutationClient().contentStatus?.();
+            if (phase) save.innerText=phase==="CONTENT_LEGACY_ABSENT"?"重試原修改":"查證儲存結果";
+          } catch {}
+          if (contentWakeDeferred) {
+            contentWakeDeferred=false;
+            requestAdminWake(true);
+          }
+          scheduleAdminLiveOrderSync();
+          scheduleLineNoticeCheck();
+        }
+      }
+      async function submitAdminContentEdit(card, simple, checked, contentCurrent) {
+        const editor = card.querySelector(".admin-content-editor");
+        const saveButton = editor.querySelector(".admin-content-save");
+        const feedback = editor.querySelector(".admin-content-feedback");
+        const order = editor.orderEditBase;
         const shippedOnly = editor.dataset.shippedOnly === "true";
         const discountAmount = Number(
           editor.querySelector(".admin-content-discount-amount")?.value || 0,
@@ -11236,7 +11653,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             return;
           }
 
-          if (editor.dataset.productsEditable === "true") {
+          if (!simple && editor.dataset.productsEditable === "true") {
             const items = getAdminContentEditorItems(card);
             const codes = items.map((item) => item.code);
             if (
@@ -11282,7 +11699,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
         // The preview may have been open while another device changed the catalog.
         // Do not submit a stale amount or discard a draft during revalidation.
-        if (!shippedOnly && (payload.items || isOffshoreShippingAddress(payload.recipientAddress) !==
+        if (!checked && !shippedOnly && (payload.items || isOffshoreShippingAddress(payload.recipientAddress) !==
             isOffshoreShippingAddress(order.recipientAddress))) {
           const snapshot = () => JSON.stringify(Array.from(editor.querySelectorAll("input,select,textarea"),
             el => [el.value,el.checked]));
@@ -11299,6 +11716,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             return;
           }
         }
+        if (!contentCurrent()) throw Error("CONTENT_DRAFT_CHANGED");
         const savedOrderNo = order.orderNo;
         const restoreState = captureAdminOrderCardRestoreState(card);
         const diagnosticFlow = window.AdminDiagnostics?.beginFlow?.("save");
@@ -11307,7 +11725,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         saveButton.disabled = true;
         saveButton.innerText = "儲存中…";
         feedback.className = "admin-content-feedback";
-        feedback.innerText = "";
+        feedback.innerText = "正在儲存…";
 
         try {
           const response = await fetchAdminMutationResponse(GAS_ORDERS_API_URL, {
@@ -11316,7 +11734,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
               "Content-Type": "text/plain;charset=utf-8",
             },
             body: JSON.stringify(payload),
-            diagnosticFlow,
+            diagnosticFlow, contentCurrent,
           });
           diagnosticRequestId = response.diagnosticRequestId || "";
           const result = await response.json();
@@ -12694,6 +13112,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const intent=editor.dataset.recovery||'save';
         if(intent==='refresh' || (intent!=='save' && editor.dataset.recoveryNotice!==String(sendNotification)))return;
         const restoreState = captureAdminOrderCardRestoreState(card);
+        const priorVersion=card.dataset.editVersion;
         const values = adminWorkflowGetValues(editor);
         const validationMessage = adminWorkflowValidate(orderNo, values);
 
@@ -12810,12 +13229,15 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           diagnosticCode = "SAVE_UI_UPDATE_FAILED";
 
           if (sendNotification && payload.quick) {
+            rememberSchedule(payload.order,payload.requestKey);
+            const progress=scheduleProgress.get(orderNo);
+            if(progress?.key===payload.requestKey)progress.before=priorVersion;
             beginNoticeGroup(payload.requestKey,payload.quick,[orderNo],adminSessionToken,values.expectedShippingDate);
           }
           if (payload.order) {
             // The committed receipt can precede the full row. Never merge new payment
             // details into a card that still has the previous amount or edit version.
-            if (!payload.order.editVersion || !Number.isFinite(payload.order.finalAmount)) {
+            if (payload.refreshOnly || !payload.order.editVersion || !Number.isFinite(payload.order.finalAmount)) {
               throw new Error("ADMIN_WORKFLOW_LOCAL_UPDATE_FAILED");
             }
             adminWorkflowSetFeedback(editor, "已儲存，正在背景同步…");
@@ -12836,9 +13258,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           }
           if(diagnosticCode==="SAVE_UI_UPDATE_FAILED"){
             editor.dataset.recovery="refresh";editor.dataset.recoveryNotice=String(sendNotification);
+            scheduleFeedback=orderNo+"　已儲存，畫面更新失敗。請同步最新訂單，勿重送。";
+            drawScheduleStatus();
           } else if(!error.otherDraft && !["ADMIN_MUTATION_BUSY","ADMIN_MUTATION_PREVIOUS_RESOLVED"].includes(error.message)){
             try{
-              if(getAdminMutationClient().workflowStatus()){
+              if(getAdminMutationClient().workflowStatus() || adminMutationClient.scoped(scheduleIds.get(orderNo)).workflowStatus()){
                 editor.dataset.recovery=error.message==="ADMIN_WORKFLOW_NOT_ACCEPTED"?"retry":"check";
                 editor.dataset.recoveryNotice=String(sendNotification);
               }
@@ -12847,7 +13271,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           adminWorkflowSetSaving(editor, false);
           adminWorkflowSetFeedback(
             editor,
-            adminMutationErrorMessage(error.otherDraft ? "ADMIN_WORKFLOW_OTHER_DRAFT" : error.message) || (error.message === "ADMIN_WORKFLOW_LOCAL_UPDATE_FAILED"
+            (diagnosticCode==="SAVE_UI_UPDATE_FAILED"?scheduleFeedback:adminMutationErrorMessage(error.otherDraft ? "ADMIN_WORKFLOW_OTHER_DRAFT" : error.message)) || (error.message === "ADMIN_WORKFLOW_LOCAL_UPDATE_FAILED"
               ? "訂單已儲存，但畫面更新失敗，請重新整理確認最新資料。"
               : "儲存結果尚未確認，請重新讀取確認。"),
             true,
@@ -12928,6 +13352,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
 
         const orderNo = String(card.dataset.orderNo || "").trim();
         const latestOrder = getLatestAdminOrder(orderNo);
+        if(trackedSchedule(latestOrder)||scheduleBusy||getAdminMutationClient().workflowStatus()||
+            (scheduleKeys().length && (!scheduleIds.has(orderNo)||scheduleKeys().includes(scheduleIds.get(orderNo))))){
+          if(feedback)feedback.textContent="請先核對原操作與 LINE 通知狀態。";
+          return;
+        }
         const expectedShippingDate = String(
           latestOrder?.expectedShippingDate ||
             card.dataset.expectedShippingDate ||
@@ -18378,6 +18807,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
               .join("")
           : `<div class="status-msg">目前沒有符合條件的訂單</div>`;
         syncAdminCardViewControls();
+        drawScheduleStatus();
         if (typeof syncOrderDropdowns === "function") syncOrderDropdowns(totalCount);
         updateAdminPagination(totalCount);
         cleanupSelectedOrderNos(true);
