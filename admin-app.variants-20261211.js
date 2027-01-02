@@ -2568,7 +2568,7 @@
         clearNoticeGroups();
         window.AdminReopen?.forget();
         ++seasonListEpoch;
-        closedChanges.clear();
+        closedChanges.clear(); closeNoticeChoice(true);
         closeAdminNotificationSkipModal();
         adminGroupOrders = []; adminGroupOrdersLoaded = false;
         renderAdminGroupOrders();
@@ -8931,7 +8931,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         const token = (window.AdminSessionStorage || sessionStorage).getItem(ADMIN_LINE_SESSION_TOKEN_KEY);
         if (token !== noticeOwner) {
           noticeOwner = token;
-          closedChanges.clear();
+          closedChanges.clear(); closeNoticeChoice(true);
           if (quickLineOwner !== token) {clearNoticeGroups();quickLineOwner=token;}
           noticePage = noticeFailures = noticeNextCheck = 0;
           noticePending = false;
@@ -9906,8 +9906,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           確定出貨日期: "確定出貨日期",
           出貨日期: "確定出貨日期",
           預計出貨日期: "確定出貨日期",
-          折扣金額: "優惠金額",
-          折扣原因: "優惠原因",
+          付款狀態: "付款狀態",
           訂單總金額: "訂單金額",
           付款方式: "付款方式",
         };
@@ -10012,13 +10011,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
             hasExpectedShippingDateChange &&
             shippingDateNoticeMode === "reschedule"
           );
-        const checkChange = shouldShowChangeNoticeActionButton &&
-          (quickTask || notificationStatus === "review_required");
-        const canSkipChange = shouldShowChangeNoticeActionButton && !checkChange &&
-          notificationStatus === "pending_send" && order.lastNotificationMethod === "line_push" &&
-          orderStatus === "已安排出貨" && expectedShippingDate && !actualShippingDate &&
-          order.editVersion && order.lastUpdatedAt && pendingNoticeFieldsRaw.length > 0 &&
-          pendingNoticeFieldsRaw.every(k=>["商品","規格","數量","折扣金額","收件人姓名","收件人電話","收件地址"].includes(k));
+        const pendingChoice = isPendingNotification && lastNotificationType==="change_notice" &&
+          canLineNotify && !actualShippingDate && ["待確認","已安排出貨"].includes(orderStatus);
+        const checkChange = pendingChoice && (quickTask || notificationStatus!=="pending_send");
+        const canSkipChange = pendingChoice && !checkChange && order.lastNotificationMethod==="line_push" &&
+          order.editVersion && order.lastUpdatedAt && pendingNoticeFieldsRaw.length>0;
         const cancelNotificationLabel = "";
         const adminWorkflowEditable =
           !!orderNo &&
@@ -10414,7 +10411,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                         .join("")}
                     </div>
                     ${
-                      shouldShowShippingDateNoticeActionButton && !quickTask
+                      shouldShowShippingDateNoticeActionButton && !quickTask && !pendingChoice
                         ? `
                           <div class="admin-shipping-date-notice-preview">將發送：${escapeHtml(shippingDateNoticePreviewLabel)}</div>
                           <button type="button" class="admin-shipping-date-notice-action">${shippingDateNoticeMode === "reschedule" ? "發送異動通知" : "發送出貨日期通知"}</button>
@@ -10424,7 +10421,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                     ${
                       canSkipChange
                         ? `<div class="admin-notification-decision-actions">
-                            <button type="button" class="btn-resend-notice">發送異動通知</button>
+                            <button type="button" class="btn-resend-notice notice-choice-open">查看及發送通知</button>
                             <button type="button" class="admin-notification-skip-action">此次不發送</button>
                           </div>`
                         : checkChange
@@ -10441,7 +10438,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
                         : ""
                     }
                     ${
-                      shouldBundleChangeNoticeWithFirstSchedule
+                      shouldBundleChangeNoticeWithFirstSchedule && !canSkipChange
                         ? `<div class="admin-reschedule-manual-contact">確認出貨日期後會一併通知客戶。</div>`
                         : ""
                     }
@@ -13654,6 +13651,160 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         if (showOther) otherInput.focus();
       }
 
+      let noticeChoice = null;
+      const nc = id => document.getElementById(id);
+      // Render only the text and layout of the server's Flex definition.
+      // No customer-supplied HTML, action links or click handlers.
+      function noticePreviewNode(item) {
+        const el = document.createElement("div"), s=el.style;
+        if (item.type==="separator") s.borderTop="1px solid #e5eae8";
+        if (item.type==="text") {
+          el.textContent=item.text;
+          s.fontSize=({xs:12,sm:14,lg:18,xl:21}[item.size]||14)+"px";
+          s.fontWeight=item.weight==="bold"?"700":"400";
+          s.color=item.color||"#222";
+          if(item.flex) s.flex=String(item.flex);
+        }
+        if(item.type==="button") {
+          el.textContent=item.action.label;
+          Object.assign(s,{background:item.color||"#dde1e6",color:item.color?"white":"#222",flex:"1",fontWeight:"bold",textAlign:"center",padding:"9px 0",borderRadius:"7px"});
+        }
+        if(item.backgroundColor) Object.assign(s,{background:item.backgroundColor,padding:"9px",borderRadius:"8px"});
+        if(item.layout==="horizontal") Object.assign(s,{display:"flex",gap:"7px"});
+        (item.contents||[]).forEach(child=>el.append(noticePreviewNode(child)));
+        return el;
+      }
+
+      function closeNoticeChoice(force=false) {
+        const d=noticeChoice;
+        if (!d || d.busy && !force) return;
+        clearTimeout(d.timer);
+        noticeChoice=null;
+        nc("noticeChoice").classList.remove("open");
+        nc("ncCard").replaceChildren();
+        nc("ncFields").replaceChildren();
+        nc("ncOther").value="";
+        if(!force && d.card.isConnected) d.card.querySelector(".notice-choice-open")?.focus({preventScroll:true});
+      }
+      function choiceCurrent(d) {
+        return noticeChoice===d && d.token && d.token===noticeToken() && d.epoch===seasonListEpoch;
+      }
+      async function choiceRequest(d, data) {
+        if(!choiceCurrent(d)) throw Error("STALE");
+        const body={...d.base,...data,adminSessionToken:d.token};
+        const response=await fetchWithTimeout(GAS_ORDERS_API_URL,{
+          method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body)
+        },20000,true);
+        const r=await response.json();
+        if(!choiceCurrent(d)||!response.ok||!r?.ok||r.orderNo!==body.orderNo||r.action!==body.action||
+           !r.notificationTaskId||(body.notificationTaskId && body.notificationTaskId!==r.notificationTaskId)) throw Error("UNVERIFIED");
+        return r;
+      }
+      function noticeChoicePolicy() {
+        const d=noticeChoice;
+        if(!d || d.busy) return;
+        const boxes=[...nc("ncFields").querySelectorAll("input")];
+        const partial=boxes.some(b=>!b.checked);
+        const skip=partial && nc("ncPolicy").value==="skip";
+        const other=skip && nc("ncReason").value==="其他";
+        nc("ncRest").hidden=!partial;
+        nc("ncWhy").hidden=!skip;
+        nc("ncOther").hidden=!other;
+        const text=nc("ncOther").value.trim();
+        d.reason=skip ? (other ? Array.from(text).length>=2 ? "其他："+text : "" : nc("ncReason").value) : "";
+        nc("ncSend").disabled=!d.preview || (skip && !d.reason);
+      }
+      async function refreshNoticeChoice(d,selected,seq) {
+        if (!choiceCurrent(d) || seq!==d.seq) return;
+        try {
+          const r=await choiceRequest(d,{mode:"preview",selected});
+          if (seq!==d.seq) return;
+          if (r.result!=="preview"||!r.proof||!r.selected||(selected && r.selected!==selected)) throw Error("STALE");
+          if(!d.base.notificationTaskId) {
+            d.base.notificationTaskId=r.notificationTaskId;
+            for(const opt of r.options) {
+              const label=document.createElement("label"), input=document.createElement("input");
+              const span=document.createElement("span"), detail=document.createElement("small");
+              input.type="checkbox"; input.value=opt.key; input.checked=true;
+              span.textContent=opt.label;
+              detail.textContent=opt.before ? opt.before+" → "+opt.value : "目前為 "+opt.value;
+              span.append(detail);label.append(input,span);nc("ncFields").append(label);
+            }
+          }
+          nc("ncCard").replaceChildren(noticePreviewNode(r.bubble.body),noticePreviewNode(r.bubble.footer));
+          d.preview={proof:r.proof,selected:r.selected};
+          nc("ncStatus").textContent="";
+          noticeChoicePolicy();
+        } catch {
+          if(choiceCurrent(d)&&seq===d.seq) nc("ncStatus").textContent="無法核對最新異動，請返回同步訂單並查看 LINE 通知狀態。";
+        }
+      }
+      function openNoticeChoice(card) {
+        if(noticeChoice||card.dataset.notificationSaving==="true") return;
+        const order=getLatestAdminOrder(card.dataset.orderNo);
+        const d=noticeChoice={card,token:noticeToken(),epoch:seasonListEpoch,seq:0,at:order?.lastNotificationAt,base:{
+          action:"adminResendOrderNotification",notificationType:"change_notice",notificationTaskId:"",
+          orderNo:card.dataset.orderNo,orderVersion:card.dataset.lastUpdatedAt,editVersion:card.dataset.editVersion,
+          changedFieldsSnapshot:card.dataset.pendingNoticeFields,reason:"",proof:""
+        }};
+        const modal=nc("noticeChoice");
+        modal.querySelectorAll("button,select,input").forEach(b=>b.disabled=false);
+        nc("ncSend").disabled=true;
+        nc("ncStatus").textContent="正在核對訂單與通知狀態…";
+        nc("ncRest").hidden=true;
+        nc("ncPolicy").value="keep";
+        const reason=nc("ncReason");
+        reason.length=1;
+        document.querySelectorAll('input[name="adminNotificationSkipReason"]').forEach(r=>reason.add(new Option(r.value,r.value)));
+        nc("ncFields").onchange=()=>{
+          if(d.busy) return;
+          clearTimeout(d.timer);
+          const selected=[...nc("ncFields").querySelectorAll("input:checked")].map(b=>b.value).join("|");
+          d.preview=null;
+          const seq=++d.seq;
+          nc("ncCard").replaceChildren();
+          noticeChoicePolicy();
+          nc("ncStatus").textContent=selected?"正在更新預覽…":"請至少勾選一項。若整筆不發送，請返回選擇「此次不發送」。";
+          if (selected) d.timer=setTimeout(()=>refreshNoticeChoice(d,selected,seq),180);
+        };
+        nc("ncPolicy").onchange=reason.onchange=nc("ncOther").oninput=noticeChoicePolicy;
+        nc("ncSend").onclick=()=>sendNoticeChoice(d);
+        modal.classList.add("open");
+        modal.querySelector(".modal-body").scrollTop=0;
+        modal.querySelector(".modal-close-btn").focus({preventScroll:true});
+        refreshNoticeChoice(d,"",0);
+      }
+      async function sendNoticeChoice(d) {
+        if (!choiceCurrent(d)||d.busy||!d.preview||nc("ncSend").disabled) return;
+        d.busy=true;
+        const state=captureAdminOrderCardRestoreState(d.card);
+        const data={...d.preview,reason:d.reason};
+        nc("noticeChoice").querySelectorAll("button,input,select").forEach(b=>b.disabled=true);
+        nc("ncStatus").textContent="正在送交 LINE，請勿重複操作。";
+        try {
+          let r;
+          try {r=await choiceRequest(d,{...data,mode:"send"});}
+          catch {
+            if(!choiceCurrent(d)) return;
+            nc("ncStatus").textContent="正在查證原通知，請勿重送。";
+            r=await choiceRequest(d,{...data,mode:"lookup"});
+          }
+          const {orderNo,editVersion,changedFieldsSnapshot}=d.base;
+          const current=getLatestAdminOrder(orderNo);
+          if(r.result!=="accepted"||r.proof!==data.proof||r.order?.orderNo!==orderNo||!r.order.editVersion||
+             ![editVersion,r.order.editVersion].includes(current?.editVersion)) throw Error("STALE");
+          closedChanges.set(orderNo,{before:editVersion,at:d.at,fields:changedFieldsSnapshot,order:r.order});
+          if(!applySingleOrderResponse(r.order,state)) throw Error("UI");
+          closeNoticeChoice(true);
+        } catch {
+          if(choiceCurrent(d)){
+            nc("ncStatus").textContent="尚未確認處理結果。請返回同步訂單，並核對 LINE 通知清單，請勿重送。";
+            nc("noticeChoice").querySelectorAll("button:not(#ncSend)").forEach(b=>b.disabled=false);
+            d.preview=null;d.busy=false;
+          }
+        }
+      }
+
       async function requestSkipDecision(decision, mode, reason="") {
         const {epoch,token,body} = decision;
         const current = () => epoch === seasonListEpoch && token && token === noticeToken() && decision === skipDecision;
@@ -13711,11 +13862,7 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
           editVersion:card.dataset.editVersion,changedFieldsSnapshot:card.dataset.pendingNoticeFields
         }};
         document.getElementById("adminNotificationSkipContext").textContent =
-          [order?.recipientName,decision.body.orderNo,getPendingNoticeFields(card).join("、")].join(" · ");
-        const giftReason = modal.querySelector('input[value="內部贈品，不需告知客戶"]');
-        const productOnly = getPendingNoticeFields(card).every(k=>["商品","規格","數量","折扣金額"].includes(k));
-        giftReason.disabled = !productOnly;
-        giftReason.closest("label").style.display = productOnly ? "" : "none";
+          [order?.recipientName,decision.body.orderNo,getPendingNoticeFields(card).filter(k=>!/(折扣|優惠)/.test(k)).join("、")].join(" · ");
         modal.classList.add("open");
         const submit = document.getElementById("adminNotificationSkipSubmitButton");
         submit.disabled = true;
@@ -14099,6 +14246,11 @@ function calculateGroupShipping(items, offshore, legacyCalculate) {
         cardsContainer.addEventListener("input", handleValueChange);
         cardsContainer.addEventListener("change", handleValueChange);
         cardsContainer.addEventListener("click", (event) => {
+          const previewButton = event.target.closest(".notice-choice-open");
+          if (previewButton && cardsContainer.contains(previewButton)) {
+            openNoticeChoice(previewButton.closest(".card"));
+            return;
+          }
           const skipNotificationButton = event.target.closest(
             ".admin-notification-skip-action",
           );

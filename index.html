@@ -181,7 +181,7 @@
       </div>
     </div>
 
-    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=gift-skip-20270102-v1" />
+    <link rel="preload" as="script" href="./admin-app.variants-20261211.js?v=notice-choice-20270102-v1" />
     <div class="admin-tab-bar">
       <button
         type="button"
@@ -1634,6 +1634,51 @@
       </div>
     </div>
 
+    <style>
+      #noticeChoice .modal-container{width:min(830px,95vw);max-width:830px;max-height:92dvh;display:flex;flex-direction:column}
+      #noticeChoice .modal-body{padding:0;overflow:auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,1fr);font-size:14px;line-height:1.55}
+      #noticeChoice .modal-header,#noticeChoice .modal-footer{flex:none}
+      #noticeChoice [hidden]{display:none!important}
+      #noticeChoice section{padding:20px;min-width:0}
+      #noticeChoice p{margin:5px 0 14px;color:#52665f;font-size:13px}
+      #noticeChoice .proof{background:#eef3f1}
+      #ncFields label{display:flex;gap:10px;padding:11px 0;border-bottom:1px solid #e6ebe8;cursor:pointer;align-items:flex-start}
+      #ncFields input{accent-color:#437858;flex:none;width:18px;height:18px;margin:2px}
+      #ncFields span{overflow-wrap:anywhere}
+      #ncFields small{display:block;color:#53675f;font-size:14px}
+      #ncRest{margin-top:18px}
+      #ncRest select,#ncOther{display:block;padding:9px;border:1px solid #c4d4c9;border-radius:8px;width:100%;font-size:16px;background:white;margin:6px 0}
+      #ncCard{background:white;border-radius:16px;max-width:340px;margin:10px auto 0;border:1px solid #d7dedb;overflow:hidden;color:#252a28;text-align:left}
+      #ncCard:empty{display:none}
+      #ncCard div{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.45}
+      #ncCard>div:first-child{padding:16px;display:grid;gap:9px}
+      #ncCard>div:last-child{padding:10px}
+      #ncStatus{font-size:13px;color:#983820;padding:0 14px;line-height:1.6}
+      #ncStatus:not(:empty){padding:10px 14px}
+      #ncSend:disabled{opacity:.45;cursor:default}
+      @media(max-width:700px){#noticeChoice .modal-body{display:block}#noticeChoice section{padding:14px}#noticeChoice .modal-header h3{font-size:17px}#noticeChoice .modal-footer{padding:12px}}
+    </style>
+    <div class="modal-overlay" id="noticeChoice" role="dialog" aria-modal="true" aria-labelledby="ncTitle">
+      <div class="modal-container">
+        <div class="modal-header"><h3 id="ncTitle">查看及發送異動通知</h3><button type="button" class="modal-close-btn" aria-label="關閉預覽" onclick="closeNoticeChoice()">×</button></div>
+        <div class="modal-body">
+          <section>
+            <strong>本次要提醒客戶的項目</strong>
+            <p>勾選項目會列在「本次異動」。下方訂單明細仍會完整顯示最新資料與應付金額。</p>
+            <div id="ncFields"></div>
+            <div id="ncRest" hidden>
+              <label>未勾選的項目<select id="ncPolicy"><option value="keep">保留待處理</option><option value="skip">此次不發送</option></select></label>
+              <label id="ncWhy" hidden>不發送原因（僅供內部紀錄）<select id="ncReason"><option value="">請選擇原因</option></select></label>
+              <input type="text" id="ncOther" placeholder="請填寫原因（2 至 180 字）" maxlength="180" hidden>
+            </div>
+          </section>
+          <section class="proof"><strong>LINE 訊息預覽</strong><div id="ncCard" aria-live="polite"></div></section>
+        </div>
+        <div id="ncStatus" role="status"></div>
+        <div class="modal-footer"><button type="button" class="btn-modal-cancel" onclick="closeNoticeChoice()">返回</button><button type="button" class="btn-modal-submit" id="ncSend" disabled>確認發送</button></div>
+      </div>
+    </div>
+
     <!-- 不發送 LINE 的內部決策紀錄視窗 -->
     <div class="modal-overlay" id="adminNotificationSkipModal">
       <div class="modal-container" style="max-width: 500px">
@@ -1654,24 +1699,24 @@
           </div>
           <div class="admin-notification-skip-options">
             <label class="admin-notification-skip-option">
-              <input type="radio" name="adminNotificationSkipReason" value="內部贈品，不需告知客戶" onchange="toggleAdminNotificationSkipOtherReason()" />
-              <span>內部贈品，不需告知客戶</span>
+              <input type="radio" name="adminNotificationSkipReason" value="內部贈品或優惠調整" onchange="toggleAdminNotificationSkipOtherReason()" />
+              <span>內部贈品或優惠調整</span>
             </label>
             <label class="admin-notification-skip-option">
-              <input type="radio" name="adminNotificationSkipReason" value="已用電話或其他方式通知" onchange="toggleAdminNotificationSkipOtherReason()" />
-              <span>已用電話或其他方式通知</span>
+              <input type="radio" name="adminNotificationSkipReason" value="已透過其他方式告知客戶" onchange="toggleAdminNotificationSkipOtherReason()" />
+              <span>已透過其他方式告知客戶</span>
             </label>
             <label class="admin-notification-skip-option">
-              <input type="radio" name="adminNotificationSkipReason" value="已人工與客戶確認" onchange="toggleAdminNotificationSkipOtherReason()" />
-              <span>已人工與客戶確認</span>
+              <input type="radio" name="adminNotificationSkipReason" value="內部作業調整" onchange="toggleAdminNotificationSkipOtherReason()" />
+              <span>內部作業調整</span>
             </label>
             <label class="admin-notification-skip-option">
-              <input type="radio" name="adminNotificationSkipReason" value="此異動不需要告知客戶" onchange="toggleAdminNotificationSkipOtherReason()" />
-              <span>此異動不需要告知客戶</span>
+              <input type="radio" name="adminNotificationSkipReason" value="修正輸入錯誤" onchange="toggleAdminNotificationSkipOtherReason()" />
+              <span>修正輸入錯誤</span>
             </label>
             <label class="admin-notification-skip-option">
-              <input type="radio" name="adminNotificationSkipReason" value="重複或誤產生的通知" onchange="toggleAdminNotificationSkipOtherReason()" />
-              <span>重複或誤產生的通知</span>
+              <input type="radio" name="adminNotificationSkipReason" value="客戶已知悉" onchange="toggleAdminNotificationSkipOtherReason()" />
+              <span>客戶已知悉</span>
             </label>
             <label class="admin-notification-skip-option">
               <input type="radio" name="adminNotificationSkipReason" value="其他" onchange="toggleAdminNotificationSkipOtherReason()" />
@@ -2028,7 +2073,7 @@
     <link rel="stylesheet" href="./order-edit-review.css?v=20261225">
     <link rel="stylesheet" href="./variant-editor-20261211.css?v=rows-20261226">
     <script src="./variant-editor-20261211.js?v=freight-20261226"></script>
-    <script src="./admin-app.variants-20261211.js?v=gift-skip-20270102-v1"></script>
+    <script src="./admin-app.variants-20261211.js?v=notice-choice-20270102-v1"></script>
     <script defer src="./admin-date-menu.js?v=farm-select-20261226"></script>
     <script src="./blackcat-pdf-layout.js?v=20261102-short-label-phone-left-v1"></script>
     <script src="./blackcat-shipping.js?v=dialogs-20261226"></script>
